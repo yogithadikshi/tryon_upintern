@@ -1,0 +1,3217 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import App from './App';
+import CatalogAdmin from './components/CatalogAdmin';
+import JewelleryVisual from './components/JewelleryVisual';
+import {
+  BRACELET_OCCLUDER_SCALE,
+  RING_OCCLUDER_SCALE,
+  RING_WRAP_ARC,
+  computeCurvedRingWrapVertices,
+  computeDomedBraceletArcVertices,
+  computeFullWrapStripVertices,
+  createCurvedRingWrapGeometry,
+  hasFullHeightBandRim,
+  measureBandShoulderSpan,
+} from './components/RingTryOnCanvas';
+import TryOnStudio from './components/TryOnStudio';
+import { productsApi } from './services/api';
+import * as earringImageService from './services/earringImageService';
+import * as maangTikkaService from './services/maangTikkaService';
+import * as mediapipeTryOn from './services/mediapipeTryOn';
+import * as necklaceDrapeService from './services/necklaceDrapeService';
+import { analyzeNecklaceGeometry, unwrapAndMapChainToU } from './services/necklaceDrapeService';
+import { classifyNosePinShape, detectNoseStudFrontBounds } from './services/nosePinService';
+import {
+  analyzeRingProductAsset,
+  detectBackArcCutY,
+  generateRingBackViewTexture,
+  getRingMetalBackPalette,
+  levelBraceletArcStrip,
+  polarUnwrapBraceletData,
+  stripRingInnerArchWall,
+} from './services/ringAssetAnalyzer';
+
+const {
+  FINGER_OPTIONS,
+  analyzeForeheadGeometry,
+  computeBracelet3DPose,
+  computeFaceAnchors,
+  computeHandAnchors,
+  computeNecklaceBodyAnchor,
+  computePoseBracelet3DPose,
+  computePoseWristAnchor,
+  computeRing3DPose,
+  sampleForeheadHairline,
+  selectPrimaryFaceLandmarks,
+  selectPrimaryPoseLandmarks,
+  smoothAnchors,
+  smoothBraceletPose,
+  smoothRingPose,
+} = mediapipeTryOn;
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+function mockBackendFetch() {
+  return jest.spyOn(global, 'fetch').mockImplementation((url) => {
+    const u = String(url);
+    const json = (data) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => data,
+      });
+
+    if (u.endsWith('/api/genders')) {
+      return json([
+        { genderId: 1, genderName: 'Male', isActive: true },
+        { genderId: 2, genderName: 'Female', isActive: true },
+      ]);
+    }
+    if (u.endsWith('/api/categories')) {
+      return json([
+        { categoryId: 1, categoryName: 'Necklace', description: 'Neck', isActive: true },
+        { categoryId: 2, categoryName: 'Ring', description: 'Ring', isActive: true },
+        { categoryId: 3, categoryName: 'Nose Pin', description: 'Nose', isActive: true },
+        { categoryId: 4, categoryName: 'Earrings', description: 'Earrings', isActive: true },
+        { categoryId: 5, categoryName: 'Bracelet', description: 'Bracelet', isActive: true },
+        { categoryId: 6, categoryName: 'Maang Tikka', description: 'Tikka', isActive: true },
+        { categoryId: 11, categoryName: 'Gents Chain', description: 'Chain', isActive: true },
+        { categoryId: 12, categoryName: 'Gents Stud', description: 'Stud', isActive: true },
+        { categoryId: 13, categoryName: 'Gents Bracelet', description: 'Gents Bracelet', isActive: true },
+      ]);
+    }
+    if (u.endsWith('/api/gender-categories')) {
+      return json([
+        {
+          genderCategoryId: 1,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 1,
+          categoryName: 'Necklace',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 2,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 2,
+          categoryName: 'Ring',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 3,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 3,
+          categoryName: 'Nose Pin',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 4,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 4,
+          categoryName: 'Earrings',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 5,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 5,
+          categoryName: 'Bracelet',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 6,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 6,
+          categoryName: 'Maang Tikka',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 14,
+          genderId: 1,
+          genderName: 'Male',
+          categoryId: 11,
+          categoryName: 'Gents Chain',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 15,
+          genderId: 1,
+          genderName: 'Male',
+          categoryId: 12,
+          categoryName: 'Gents Stud',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 16,
+          genderId: 1,
+          genderName: 'Male',
+          categoryId: 13,
+          categoryName: 'Gents Bracelet',
+          isActive: true,
+        },
+      ]);
+    }
+    if (u.endsWith('/api/metal-types')) {
+      return json({
+        success: true,
+        data: [
+          { metalTypeId: 1, metalName: 'Gold', isActive: true },
+          { metalTypeId: 2, metalName: 'Silver', isActive: true },
+        ],
+      });
+    }
+    if (u.includes('/api/products')) {
+      return json({
+        success: true,
+        pagination: { pageNumber: 1, pageSize: 100, totalRecords: 3, totalPages: 1 },
+        data: [
+          {
+            productId: 1,
+            productName: 'Traditional Gold Necklace',
+            itemCode: 'WNE001',
+            metalType: 'Gold',
+            description: 'Traditional gold necklace',
+            genderCategoryId: 1,
+            gender: 'Female',
+            category: 'Necklace',
+            primaryImage: '/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png',
+            images: [
+              {
+                imageId: 17,
+                imagePath: '/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png',
+                isPrimary: true,
+                displayOrder: 1,
+              },
+            ],
+          },
+          {
+            productId: 17,
+            productName: 'Silver Ring',
+            itemCode: 'SRN01',
+            metalType: 'Silver',
+            description: null,
+            genderCategoryId: 2,
+            gender: 'Female',
+            category: 'Ring',
+            primaryImage: '/uploads/17/6763a62b4bc040c7a248443b221a3faa.png',
+            images: [
+              {
+                imageId: 16,
+                imagePath: '/uploads/17/6763a62b4bc040c7a248443b221a3faa.png',
+                isPrimary: true,
+                displayOrder: 1,
+              },
+            ],
+          },
+          {
+            productId: 11,
+            productName: 'Mens Gold Chain',
+            itemCode: 'MCH001',
+            metalType: 'Gold',
+            description: 'Mens heavy gold chain',
+            genderCategoryId: 14,
+            gender: 'Male',
+            category: 'Gents Chain',
+            primaryImage: null,
+            images: [
+              {
+                imageId: 21,
+                imagePath: '/uploads/11/chain.png',
+                isPrimary: false,
+                displayOrder: 1,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    return json([]);
+  });
+}
+
+test('renders DIKSHI header, shows jewellery collection catalogue on homepage, and loads backend API on port 5143', async () => {
+  const fetchSpy = mockBackendFetch();
+  render(<App />);
+
+  expect(screen.getByText('DIKSHI')).toBeInTheDocument();
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  expect(within(headerNav).queryByRole('button', { name: 'Live Studio' })).not.toBeInTheDocument();
+  expect(within(headerNav).getByRole('button', { name: "Women's" })).toBeInTheDocument();
+  expect(within(headerNav).getByRole('button', { name: "Men's" })).toBeInTheDocument();
+  expect(within(headerNav).getByRole('button', { name: 'Catalog' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Try On/i })).toBeInTheDocument();
+
+  // Homepage directly renders collection catalogue instead of Live Studio splash
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
+  expect(screen.queryByText(/Step Into the Full-Screen Mirror/i)).not.toBeInTheDocument();
+
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+  expect(screen.queryByText(/Backend API \(http:\/\/localhost:5143\)/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Connected \(Live SQL Catalog\)/i)).not.toBeInTheDocument();
+
+  expect(fetchSpy).toHaveBeenCalledWith(
+    'http://localhost:5143/api/products?pageNumber=1&pageSize=100',
+    expect.any(Object)
+  );
+
+  // Cards render database name, itemCode, gender|category|metal, image, and Try On button
+  expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  expect(screen.getByText('WNE001')).toBeInTheDocument();
+  expect(screen.getByText('Silver Ring')).toBeInTheDocument();
+  expect(screen.getByText('Mens Gold Chain')).toBeInTheDocument();
+
+  // Header Try On icon opens full-screen Mirror Studio with no jewel worn until manually clicked
+  const headerBanner = screen.getByRole('banner');
+  fireEvent.click(within(headerBanner).getByRole('button', { name: 'Try On' }));
+  expect(screen.getByText(/Mirror Studio/i)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Select a piece from Collection Pieces to try on/i)
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Wearing \(/i)).not.toBeInTheDocument();
+
+  // Manually clicking Traditional Gold Necklace inside Collection Pieces applies it, and Remove clears it
+  fireEvent.click(screen.getByRole('button', { name: /Layer Traditional Gold Necklace onto look/i }));
+  expect(screen.getByText(/Wearing \(1\):/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Traditional Gold Necklace' }));
+  expect(screen.queryByText(/Wearing \(/i)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /Exit Mirror/i }));
+  fireEvent.click(within(headerBanner).getByRole('button', { name: /DIKSHI/i }));
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
+});
+
+test('switches between Women\'s and Men\'s collections and renders database product images on homepage', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
+  expect(screen.getAllByText('Traditional Gold Necklace').length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByText('Mens Gold Chain')).not.toBeInTheDocument();
+
+  const necklaceImgs = screen.getAllByAltText('Traditional Gold Necklace');
+  expect(necklaceImgs[0]).toHaveAttribute(
+    'src',
+    'http://localhost:5143/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png'
+  );
+
+  // Filter by Metal: Silver
+  fireEvent.click(screen.getByRole('button', { name: 'Silver' }));
+  expect(screen.getAllByText('Silver Ring').length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByText('Traditional Gold Necklace')).not.toBeInTheDocument();
+
+  // Switch to Men's collection
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Men's" }));
+  expect(screen.getAllByText('Mens Gold Chain').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByAltText('Mens Gold Chain')[0]).toHaveAttribute(
+    'src',
+    'http://localhost:5143/uploads/11/chain.png'
+  );
+});
+
+test('filters database jewellery live from header search bar and opens Catalog Admin', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+
+  const searchButton = screen.getByRole('button', { name: 'Search' });
+  fireEvent.click(searchButton);
+
+  const searchInput = screen.getByPlaceholderText(
+    'Search jewellery (e.g., ring, necklace, earrings)'
+  );
+  fireEvent.change(searchInput, { target: { value: 'Silver' } });
+
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
+  expect(screen.getAllByText('Silver Ring').length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByText('Traditional Gold Necklace')).not.toBeInTheDocument();
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: 'Catalog' }));
+
+  expect(screen.getByText(/Catalog & Asset Manager/i)).toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.getByText('WNE001')).toBeInTheDocument();
+  });
+
+  // Confirm Waist Chains and Anklet are not selectable in Admin Gender -> Category flow
+  const genderSelect = screen.getByLabelText('Product Gender');
+  fireEvent.change(genderSelect, { target: { value: '2' } });
+  const categorySelect = screen.getByLabelText('Product Category');
+  expect(within(categorySelect).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: /Waist Chains/i })).not.toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: /Anklet/i })).not.toBeInTheDocument();
+});
+
+test('excludes Waist Chains and Anklet even if returned as inactive or stale mappings', async () => {
+  jest.spyOn(global, 'fetch').mockImplementation((url) => {
+    const u = String(url);
+    const json = (data) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => data,
+      });
+
+    if (u.endsWith('/api/genders')) {
+      return json([{ genderId: 2, genderName: 'Female', isActive: true }]);
+    }
+    if (u.endsWith('/api/categories')) {
+      return json([
+        { categoryId: 1, categoryName: 'Necklace', isActive: true },
+        { categoryId: 7, categoryName: 'Anklet', isActive: false },
+        { categoryId: 10, categoryName: 'Waist Chains', isActive: false },
+      ]);
+    }
+    if (u.endsWith('/api/gender-categories')) {
+      return json([
+        {
+          genderCategoryId: 1,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 1,
+          categoryName: 'Necklace',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 11,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 7,
+          categoryName: 'Anklet',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 13,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 10,
+          categoryName: 'Waist Chains',
+          isActive: true,
+        },
+      ]);
+    }
+    if (u.endsWith('/api/metal-types')) {
+      return json({ success: true, data: [{ metalTypeId: 1, metalName: 'Gold', isActive: true }] });
+    }
+    if (u.includes('/api/products')) {
+      return json({
+        success: true,
+        pagination: { pageNumber: 1, pageSize: 100, totalRecords: 1, totalPages: 1 },
+        data: [
+          {
+            productId: 1,
+            productName: 'Traditional Gold Necklace',
+            itemCode: 'WNE001',
+            metalType: 'Gold',
+            genderCategoryId: 1,
+            gender: 'Female',
+            category: 'Necklace',
+            primaryImage: '/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png',
+            images: [],
+          },
+        ],
+      });
+    }
+    return json([]);
+  });
+
+  render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+
+  expect(screen.getByRole('button', { name: 'Necklace' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Anklet/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Waist Chains/i })).not.toBeInTheDocument();
+});
+
+test('JewelleryVisual falls back through images array then to SVG when image URLs fail', () => {
+  const renderSvg = jest.fn(() => <svg data-testid="fallback-svg" />);
+  const piece = {
+    id: 2,
+    name: 'Diamond Necklace',
+    primaryImageUrl: 'http://localhost:5143/uploads/WNE002/front.jpg',
+    images: [
+      { imageId: 11, url: 'http://localhost:5143/uploads/WNE002/front.jpg' },
+      { imageId: 12, url: 'http://localhost:5143/uploads/2/backup.png' },
+    ],
+    renderSvg,
+  };
+
+  render(<JewelleryVisual piece={piece} />);
+
+  const firstImg = screen.getByAltText('Diamond Necklace');
+  expect(firstImg).toHaveAttribute('src', 'http://localhost:5143/uploads/WNE002/front.jpg');
+
+  fireEvent.error(firstImg);
+  const secondImg = screen.getByAltText('Diamond Necklace');
+  expect(secondImg).toHaveAttribute('src', 'http://localhost:5143/uploads/2/backup.png');
+
+  fireEvent.error(secondImg);
+  expect(screen.getByTestId('fallback-svg')).toBeInTheDocument();
+});
+
+test('shows disconnected state when backend API fails without injecting hardcoded products', async () => {
+  jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Network offline'));
+  render(<App />);
+
+  await waitFor(() => {
+    expect(screen.getByText(/Backend API Unavailable/i)).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+  expect(screen.getByText(/Backend API Unavailable/i)).toBeInTheDocument();
+  expect(screen.queryByText('Royal Heritage Necklace')).not.toBeInTheDocument();
+});
+
+test('computes MediaPipe face and hand landmark anchors for earrings, necklace, ring, and bracelet', () => {
+  const faceLandmarks = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.5 }));
+  faceLandmarks[10] = { x: 0.5, y: 0.2 };
+  faceLandmarks[152] = { x: 0.5, y: 0.6 };
+  faceLandmarks[33] = { x: 0.4, y: 0.35 };
+  faceLandmarks[263] = { x: 0.6, y: 0.35 };
+  faceLandmarks[234] = { x: 0.32, y: 0.42 };
+  faceLandmarks[454] = { x: 0.68, y: 0.42 };
+  faceLandmarks[177] = { x: 0.34, y: 0.5 };
+  faceLandmarks[401] = { x: 0.66, y: 0.5 };
+  faceLandmarks[279] = { x: 0.54, y: 0.44 };
+
+  const earrings = computeFaceAnchors(faceLandmarks, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+  });
+  expect(earrings.anchors).toHaveLength(2);
+  expect(earrings.anchors[0].y).toBeCloseTo(46.0, 1);
+  expect(earrings.anchors[1].y).toBeCloseTo(46.0, 1);
+  expect(earrings.anchors[0].y).toBeLessThan(50);
+  // Front view (mirrored) places earrings outward on the ears, outside the cheek contour (32..68)
+  expect(earrings.anchors[0].x).toBeGreaterThan(68);
+  expect(earrings.anchors[1].x).toBeLessThan(32);
+
+  const necklace = computeFaceAnchors(faceLandmarks, 'necklace', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Necklace',
+  });
+  expect(necklace.anchors).toHaveLength(1);
+  expect(necklace.anchors[0].y).toBeGreaterThan(60);
+
+  const handLandmarks = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
+  handLandmarks[0] = { x: 0.5, y: 0.8 };
+  handLandmarks[5] = { x: 0.42, y: 0.55 };
+  handLandmarks[9] = { x: 0.5, y: 0.52 };
+  handLandmarks[13] = { x: 0.56, y: 0.54 };
+  handLandmarks[14] = { x: 0.57, y: 0.44 };
+  handLandmarks[17] = { x: 0.62, y: 0.58 };
+
+  const ring = computeHandAnchors(handLandmarks, 'ring', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+  });
+  expect(ring.anchors).toHaveLength(1);
+
+  const bracelet = computeHandAnchors(handLandmarks, 'bracelet', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+  });
+  expect(bracelet.anchors).toHaveLength(1);
+});
+
+test('computes 3D ring pose across all 5 fingers, left/right hands, rotations, bent fingers, and finger sizes', () => {
+  const makeHand = ({ isLeftRaw = false, tiltZ = 0, bendZ = 0, spread = 1 } = {}) => {
+    const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+    const s = isLeftRaw ? -1 : 1;
+    lm[0] = { x: 0.5, y: 0.8, z: 0 };
+    // Thumb
+    lm[2] = { x: 0.5 + s * 0.12 * spread, y: 0.65, z: 0 };
+    lm[3] = { x: 0.5 + s * 0.15 * spread, y: 0.55, z: bendZ };
+    // Index (5->6)
+    lm[5] = { x: 0.5 + s * 0.08 * spread, y: 0.55, z: -tiltZ };
+    lm[6] = { x: 0.5 + s * 0.09 * spread, y: 0.42, z: -tiltZ + bendZ };
+    // Middle (9->10)
+    lm[9] = { x: 0.5 + s * 0.02 * spread, y: 0.52, z: 0 };
+    lm[10] = { x: 0.5 + s * 0.02 * spread, y: 0.38, z: bendZ };
+    // Ring (13->14)
+    lm[13] = { x: 0.5 - s * 0.04 * spread, y: 0.54, z: tiltZ * 0.5 };
+    lm[14] = { x: 0.5 - s * 0.04 * spread, y: 0.42, z: tiltZ * 0.5 + bendZ };
+    // Pinky (17->18)
+    lm[17] = { x: 0.5 - s * 0.10 * spread, y: 0.58, z: tiltZ };
+    lm[18] = { x: 0.5 - s * 0.11 * spread, y: 0.48, z: tiltZ + bendZ };
+    return lm;
+  };
+
+  // All 5 fingers supported with default 'ring'
+  FINGER_OPTIONS.forEach((f) => {
+    const pose = computeRing3DPose(makeHand(), {
+      fingerId: f.id,
+      handedness: 'Left',
+      mirrored: true,
+    });
+    expect(pose.fingerId).toBe(f.id);
+    expect(pose.fingerRadiusPx).toBeGreaterThan(0);
+    expect(pose.dorsalNormal.z).toBeGreaterThan(0);
+  });
+
+  // Left and Right hands (mirrored & unmirrored) keep dorsal normal facing camera
+  const rightHandMirrored = computeRing3DPose(makeHand({ isLeftRaw: false }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const leftHandMirrored = computeRing3DPose(makeHand({ isLeftRaw: true }), {
+    fingerId: 'ring',
+    handedness: 'Right',
+    mirrored: true,
+  });
+  expect(rightHandMirrored.dorsalNormal.z).toBeGreaterThan(0.8);
+  expect(leftHandMirrored.dorsalNormal.z).toBeGreaterThan(0.8);
+
+  // Hand rotated left vs rotated right shifts dorsal normal X in opposite directions
+  const rotatedLeft = computeRing3DPose(makeHand({ tiltZ: -0.06 }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const rotatedRight = computeRing3DPose(makeHand({ tiltZ: 0.06 }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(rotatedLeft.dorsalNormal.x).not.toBeCloseTo(rotatedRight.dorsalNormal.x, 1);
+
+  // Bent finger changes 3D axis Z
+  const bentPose = computeRing3DPose(makeHand({ bendZ: -0.08 }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(bentPose.axis3D.z).toBeGreaterThan(0.2);
+
+  // Wider finger scales ring radius proportionally
+  const slimFinger = computeRing3DPose(makeHand({ spread: 0.7 }), { fingerId: 'ring' });
+  const thickFinger = computeRing3DPose(makeHand({ spread: 1.5 }), { fingerId: 'ring' });
+  expect(thickFinger.fingerRadiusPx).toBeGreaterThan(slimFinger.fingerRadiusPx);
+});
+
+test('clicking Try On on a homepage product card opens Live Studio with selected ring and 5-finger selector', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  await waitFor(() => {
+    expect(screen.getByText('Silver Ring')).toBeInTheDocument();
+  });
+
+  // Find Silver Ring product card on homepage and click its Try On button
+  const silverCard = screen.getByText('Silver Ring').closest('article');
+  expect(silverCard).toBeInTheDocument();
+  fireEvent.click(within(silverCard).getByRole('button', { name: /Try On/i }));
+
+  // Studio loads with Silver Ring automatically selected and 5-finger bar active
+  expect(screen.getByText(/Try-On Atelier/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Back to Collection/i })).toBeInTheDocument();
+  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
+  const fingerBar = screen.getByText('Finger:').parentElement;
+  expect(within(fingerBar).getByRole('button', { name: 'Ring' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Index' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Middle' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Pinky' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Thumb' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Front Side' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Back Side' })).toBeInTheDocument();
+});
+
+test('analyzeEarringColumns splits two-earring pair images and preserves single-earring images', () => {
+  // Pair of earrings: columns 20..35 and 65..80 with empty middle gap
+  const pairCols = new Array(100).fill(0);
+  for (let x = 20; x <= 35; x++) pairCols[x] = 60;
+  for (let x = 65; x <= 80; x++) pairCols[x] = 60;
+
+  const pairResult = earringImageService.analyzeEarringColumns(pairCols, 100);
+  expect(pairResult.isPair).toBe(true);
+  expect(pairResult.leftRange).toEqual([20, 35]);
+  expect(pairResult.rightRange).toEqual([65, 80]);
+
+  // Single centered earring (stud or hoop): continuous pixels across center
+  const singleCols = new Array(100).fill(0);
+  for (let x = 35; x <= 65; x++) singleCols[x] = 45;
+
+  const singleResult = earringImageService.analyzeEarringColumns(singleCols, 100);
+  expect(singleResult.isPair).toBe(false);
+});
+
+test('analyzeEarringMask splits diagonal, vertical, and multi-part earring pairs without splitting a single earring', () => {
+  const fillBox = (mask, w, x0, y0, x1, y1) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        mask[y * w + x] = 1;
+      }
+    }
+  };
+
+  // 1. Diagonal pair with overlapping X columns (bottom-left x=30..52, top-right x=48..70)
+  const diagW = 100;
+  const diagH = 120;
+  const diagMask = new Uint8Array(diagW * diagH);
+  fillBox(diagMask, diagW, 30, 62, 52, 105);
+  fillBox(diagMask, diagW, 48, 12, 70, 55);
+  const diagRes = earringImageService.analyzeEarringMask(diagMask, diagW, diagH);
+  expect(diagRes.isPair).toBe(true);
+  expect(diagRes.leftCluster.cx).toBeLessThan(diagRes.rightCluster.cx);
+
+  // 2. Vertically stacked pair (full X overlap)
+  const vertMask = new Uint8Array(diagW * diagH);
+  fillBox(vertMask, diagW, 38, 10, 62, 46);
+  fillBox(vertMask, diagW, 38, 68, 62, 104);
+  const vertRes = earringImageService.analyzeEarringMask(vertMask, diagW, diagH);
+  expect(vertRes.isPair).toBe(true);
+  expect(vertRes.leftCluster.cy).toBeLessThan(vertRes.rightCluster.cy);
+
+  // 3. Pair of multi-part earrings (stud + detached drop on both sides -> must group into Left + Right)
+  const multiW = 120;
+  const multiH = 100;
+  const multiMask = new Uint8Array(multiW * multiH);
+  fillBox(multiMask, multiW, 20, 15, 32, 27); // Left stud
+  fillBox(multiMask, multiW, 14, 30, 38, 82); // Left drop (3px gap)
+  fillBox(multiMask, multiW, 88, 15, 100, 27); // Right stud
+  fillBox(multiMask, multiW, 82, 30, 106, 82); // Right drop (3px gap)
+  const multiRes = earringImageService.analyzeEarringMask(multiMask, multiW, multiH);
+  expect(multiRes.isPair).toBe(true);
+  expect(multiRes.leftCluster.maxX).toBeLessThan(45);
+  expect(multiRes.rightCluster.minX).toBeGreaterThan(75);
+
+  // 4. Single multi-part earring (stud + larger jhumka drop -> must stay ONE earring)
+  const singleMultiMask = new Uint8Array(diagW * diagH);
+  fillBox(singleMultiMask, diagW, 44, 15, 56, 28); // Stud
+  fillBox(singleMultiMask, diagW, 34, 31, 66, 95); // Drop
+  const singleMultiRes = earringImageService.analyzeEarringMask(singleMultiMask, diagW, diagH);
+  expect(singleMultiRes.isPair).toBe(false);
+});
+
+test('JewelleryVisual renders separate left and right single-earring crops when image is a pair', async () => {
+  jest.spyOn(earringImageService, 'splitEarringPairImage').mockResolvedValue({
+    isPair: true,
+    leftUrl: 'data:image/png;base64,LEFT_EARRING',
+    rightUrl: 'data:image/png;base64,RIGHT_EARRING',
+  });
+
+  const piece = {
+    id: 4,
+    name: 'Diamond Earrings',
+    primaryImageUrl: 'http://localhost:5143/uploads/4/pair.png',
+    images: [],
+  };
+
+  render(
+    <>
+      <JewelleryVisual piece={piece} singleEarring earSide="left" />
+      <JewelleryVisual piece={piece} singleEarring earSide="right" />
+    </>
+  );
+
+  await waitFor(() => {
+    const imgs = screen.getAllByAltText('Diamond Earrings');
+    expect(imgs[0]).toHaveAttribute('src', 'data:image/png;base64,LEFT_EARRING');
+    expect(imgs[1]).toHaveAttribute('src', 'data:image/png;base64,RIGHT_EARRING');
+    expect(imgs[0]).toHaveClass('object-top');
+    expect(imgs[1]).toHaveClass('object-top');
+  });
+});
+
+test('anchors necklace to body shoulders instead of head tilt and handles ear yaw & pose wrist', () => {
+  const poseLandmarks = Array.from({ length: 33 }, () => ({
+    x: 0.5,
+    y: 0.5,
+    visibility: 0.95,
+    presence: 0.95,
+  }));
+  // Level shoulders at y = 0.65, spanning x = 0.25 .. 0.75
+  poseLandmarks[11] = { x: 0.25, y: 0.65, visibility: 0.95, presence: 0.95 };
+  poseLandmarks[12] = { x: 0.75, y: 0.65, visibility: 0.95, presence: 0.95 };
+  poseLandmarks[13] = { x: 0.2, y: 0.75, visibility: 0.9, presence: 0.9 };
+  poseLandmarks[15] = { x: 0.22, y: 0.58, visibility: 0.9, presence: 0.9 };
+  poseLandmarks[16] = { x: 0.78, y: 0.85, visibility: 0.1, presence: 0.1 };
+
+  // Heavily tilted head (40 deg) and lifted chin should NOT move or rotate necklace off chest
+  const tiltedFace = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.35 }));
+  tiltedFace[10] = { x: 0.36, y: 0.14 };
+  tiltedFace[152] = { x: 0.58, y: 0.44 };
+  tiltedFace[33] = { x: 0.4, y: 0.24 };
+  tiltedFace[263] = { x: 0.56, y: 0.36 };
+  tiltedFace[234] = { x: 0.34, y: 0.30 };
+  tiltedFace[454] = { x: 0.62, y: 0.38 };
+
+  const necklace = computeFaceAnchors(tiltedFace, 'necklace', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Necklace',
+    poseLandmarks,
+  });
+  expect(necklace.trackedLabel).toMatch(/Body & Collarbone/i);
+  expect(necklace.anchors[0].x).toBeCloseTo(50, 1);
+  expect(necklace.anchors[0].y).toBeGreaterThan(64);
+  expect(necklace.anchors[0].rotation).toBeCloseTo(0, 1);
+
+  // Dropping chin/head downward while shoulders stay level must NOT move the necklace
+  const noddedFace = tiltedFace.map((pt, idx) =>
+    idx === 152 ? { x: 0.54, y: 0.72 } : pt
+  );
+  const noddedNecklace = computeFaceAnchors(noddedFace, 'necklace', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Necklace',
+    poseLandmarks,
+  });
+  expect(noddedNecklace.anchors[0].x).toBeCloseTo(necklace.anchors[0].x, 3);
+  expect(noddedNecklace.anchors[0].y).toBeCloseTo(necklace.anchors[0].y, 3);
+  expect(noddedNecklace.anchors[0].rotation).toBeCloseTo(necklace.anchors[0].rotation, 3);
+
+  // Sharp sideways head turn hides occluded far ear while keeping visible ear active
+  const yawedFace = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.4 }));
+  yawedFace[10] = { x: 0.5, y: 0.2 };
+  yawedFace[152] = { x: 0.5, y: 0.6 };
+  yawedFace[33] = { x: 0.42, y: 0.35 };
+  yawedFace[263] = { x: 0.56, y: 0.35 };
+  yawedFace[234] = { x: 0.38, y: 0.42 };
+  yawedFace[454] = { x: 0.62, y: 0.42 };
+  yawedFace[177] = { x: 0.40, y: 0.48 };
+  yawedFace[401] = { x: 0.60, y: 0.48 };
+  yawedFace[1] = { x: 0.60, y: 0.44 }; // Nose turned strongly toward right side of image
+
+  const yawedEars = computeFaceAnchors(yawedFace, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+  });
+  expect(yawedEars.anchors[0].opacity).toBe(1);
+  expect(yawedEars.anchors[1].opacity).toBe(0);
+  // Visible ear in 3/4 profile projects backward onto the earlobe rather than staying on the jaw
+  expect(yawedEars.anchors[0].x).toBeLessThan(38);
+
+  // Full left or right head turn keeps nose pin clearly visible (opacity = 1)
+  const fullRightNose = computeFaceAnchors(yawedFace, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+  });
+  expect(fullRightNose.anchors[0].opacity).toBe(1);
+
+  const yawedLeftFace = yawedFace.map((pt) => ({ ...pt }));
+  yawedLeftFace[1] = { x: 0.40, y: 0.44 };
+  const fullLeftNose = computeFaceAnchors(yawedLeftFace, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+  });
+  expect(fullLeftNose.anchors[0].opacity).toBe(1);
+
+  // Maang tikka anchors right at the upper-forehead hairline (landmark 10) so pendant sits on forehead, not hair
+  const tikkaAnchor = computeFaceAnchors(yawedLeftFace, 'maang-tikka', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+  });
+  expect(tikkaAnchor.anchors[0].y).toBeGreaterThan(20);
+  expect(tikkaAnchor.anchors[0].y).toBeLessThan(26);
+
+  // Pose wrist fallback produces bracelet anchor when fingers aren't visible
+  const bracelet = computePoseWristAnchor(poseLandmarks, {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+  });
+  expect(bracelet.anchors[0].key).toBe('bracelet');
+  expect(bracelet.anchors[0].x).toBeCloseTo(22, 1);
+});
+
+test('CatalogAdmin Create Product validates missing fields, surfaces backend errors inline, and recovers from partial image failure', async () => {
+  const origCreateObjectUrl = global.URL.createObjectURL;
+  const origRevokeObjectUrl = global.URL.revokeObjectURL;
+  global.URL.createObjectURL = jest.fn(() => 'blob:mock-preview');
+  global.URL.revokeObjectURL = jest.fn();
+
+  try {
+    let imageUploadAttempt = 0;
+    const baseFetch = mockBackendFetch();
+    const baseImpl = baseFetch.getMockImplementation();
+
+    baseFetch.mockImplementation((url, options = {}) => {
+      const u = String(url);
+      const method = (options.method || 'GET').toUpperCase();
+      const makeRes = (status, data) =>
+        Promise.resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          headers: { get: () => 'application/json' },
+          json: async () => data,
+        });
+
+      if (u.endsWith('/api/products') && method === 'POST') {
+        const body = JSON.parse(options.body);
+        if (body.itemCode === 'DUP001') {
+          return makeRes(409, { message: "ItemCode 'DUP001' already exists." });
+        }
+        return makeRes(201, {
+          message: 'Product created successfully',
+          productId: 55,
+          productName: body.productName,
+          itemCode: body.itemCode,
+          metalType: body.metalType,
+          description: body.description,
+          genderCategoryId: body.genderCategoryId,
+        });
+      }
+
+      if (u.endsWith('/api/products/55') && method === 'PUT') {
+        const body = JSON.parse(options.body);
+        return makeRes(200, {
+          productId: 55,
+          productName: body.productName,
+          itemCode: body.itemCode,
+          metalType: body.metalType,
+          description: body.description,
+          genderCategoryId: body.genderCategoryId,
+        });
+      }
+
+      if (u.endsWith('/api/products/55/images') && method === 'POST') {
+        imageUploadAttempt += 1;
+        if (imageUploadAttempt === 1) {
+          return makeRes(422, {
+            message: 'Background removal validation failed: check image.',
+          });
+        }
+        return makeRes(200, [
+          { imageId: 99, imagePath: '/uploads/55/front.png', isPrimary: true },
+        ]);
+      }
+
+      if (u.endsWith('/api/products/55/images') && method === 'GET') {
+        return makeRes(200, [
+          { imageId: 99, imagePath: '/uploads/55/front.png', isPrimary: true },
+        ]);
+      }
+
+      return baseImpl(url, options);
+    });
+
+    const onCatalogMutated = jest.fn();
+    render(<CatalogAdmin onCatalogMutated={onCatalogMutated} />);
+
+    // Wait for reference datasets to populate Gender and Metal Type options
+    await waitFor(() => {
+      expect(
+        within(screen.getByLabelText('Product Gender')).getByRole('option', {
+          name: 'Female',
+        })
+      ).toBeInTheDocument();
+    });
+
+    // 1) Submitting empty form displays inline validation feedback near Create Product
+    fireEvent.click(screen.getByRole('button', { name: 'Create Product' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/Please fill in required field\(s\):/i);
+    });
+
+    // Fill required form fields
+    expect(document.querySelectorAll('[data-preview-category="none"]').length).toBe(3);
+    fireEvent.change(screen.getByLabelText('Product Gender'), {
+      target: { value: '2' },
+    });
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '2' },
+    });
+    expect(document.querySelector('[data-preview-category="ring"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="ring"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="ring"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="ring"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '5' },
+    });
+    expect(document.querySelector('[data-preview-category="bracelet"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="bracelet"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="bracelet"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="bracelet"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '3' },
+    });
+    expect(document.querySelector('[data-preview-category="nose-pin"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="nose-pin"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="nose-pin"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="nose-pin"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '4' },
+    });
+    expect(document.querySelector('[data-preview-category="earrings"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="earrings"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="earrings"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="earrings"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '6' },
+    });
+    expect(document.querySelector('[data-preview-category="maang-tikka"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="maang-tikka"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="maang-tikka"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="maang-tikka"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '1' },
+    });
+    expect(document.querySelector('[data-corner-emblem="necklace"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="necklace"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="necklace"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="necklace"][data-preview-slot="Back"]')).toBeInTheDocument();
+    // Switch to Male -> Gents Stud and verify dedicated Gents Stud preview & corner emblem
+    fireEvent.change(screen.getByLabelText('Product Gender'), {
+      target: { value: '1' },
+    });
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '12' },
+    });
+    expect(document.querySelector('[data-preview-category="gents-stud"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-stud"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-stud"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="gents-stud"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '11' },
+    });
+    expect(document.querySelector('[data-preview-category="chain"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="chain"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="chain"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="chain"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '13' },
+    });
+    expect(document.querySelector('[data-preview-category="gents-bracelet"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-bracelet"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-bracelet"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="gents-bracelet"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Gender'), {
+      target: { value: '2' },
+    });
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '1' },
+    });
+    fireEvent.change(screen.getByLabelText('Product Metal Type'), {
+      target: { value: 'Gold' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g., WNE003'), {
+      target: { value: 'DUP001' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g., Bridal Kundan Necklace'), {
+      target: { value: 'Emerald Necklace' },
+    });
+
+    // 2) Backend 409 conflict displays inline inside the form near the button
+    fireEvent.click(screen.getByRole('button', { name: 'Create Product' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/ItemCode 'DUP001' already exists/i);
+    });
+
+    // 3) Create with new code + image: first image upload fails -> switches to Update Product mode
+    fireEvent.change(screen.getByPlaceholderText('e.g., WNE003'), {
+      target: { value: 'WNE002' },
+    });
+    const fileInput = document.querySelector('input[type="file"]');
+    const pngFile = new File(['png-bytes'], 'necklace.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [pngFile] } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create Product' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/was created, but image upload failed/i);
+    });
+    expect(screen.getByRole('button', { name: 'Update Product' })).toBeInTheDocument();
+
+    // 4) Retry submits PUT + image upload cleanly without hitting 409 create duplicate
+    fireEvent.click(screen.getByRole('button', { name: 'Update Product' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/Product updated successfully\./i);
+    });
+    expect(onCatalogMutated).toHaveBeenCalled();
+
+    // 5) Image Manager drawer offers both Remove BG and Don't Remove BG upload options
+    expect(screen.getByRole('button', { name: /Upload & Remove BG/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Upload Original \(Don't Remove BG\)/i })).toBeInTheDocument();
+
+    // 6) Clicking Edit on a product row displays its existing images inside the Edit Product form
+    const editButtons = screen.getAllByRole('button', { name: 'Edit' });
+    fireEvent.click(editButtons[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Existing Product Images \(/i)).toBeInTheDocument();
+    });
+  } finally {
+    global.URL.createObjectURL = origCreateObjectUrl;
+    global.URL.revokeObjectURL = origRevokeObjectUrl;
+  }
+});
+
+test('smoothRingPose locks tightly to hand movement and computeRing3DPose seats ring on finger phalanx', () => {
+  const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  lm[0] = { x: 0.5, y: 0.8, z: 0 };
+  lm[5] = { x: 0.58, y: 0.55, z: 0 };
+  lm[9] = { x: 0.52, y: 0.52, z: 0 };
+  lm[13] = { x: 0.46, y: 0.54, z: 0 };
+  lm[14] = { x: 0.46, y: 0.42, z: 0 };
+  lm[15] = { x: 0.46, y: 0.34, z: 0 };
+  lm[17] = { x: 0.40, y: 0.58, z: 0 };
+
+  const poseA = computeRing3DPose(lm, {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+  });
+
+  // Ring seat sits cleanly on proximal phalanx (46% from MCP toward PIP)
+  expect(poseA.yPct).toBeCloseTo((0.54 * 0.54 + 0.42 * 0.46) * 100, 1);
+
+  // Move hand by +120 px and ensure smoothRingPose follows tightly (>= 85% step) without trailing
+  const shiftedLm = lm.map((pt) => ({ ...pt, x: pt.x - 0.1 })); // mirrored +0.1 -> +128px
+  const poseB = computeRing3DPose(shiftedLm, {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+  });
+
+  const smoothed = smoothRingPose(poseA, poseB);
+  const stepFraction =
+    (smoothed.centerTx - poseA.centerTx) / (poseB.centerTx - poseA.centerTx);
+  expect(stepFraction).toBeGreaterThanOrEqual(0.85);
+});
+
+test('detectMaangTikkaSplit finds chain-to-pendant seam and JewelleryVisual folds maang tikka chain onto head', async () => {
+  const rowSpans = new Array(100).fill(0);
+  for (let y = 5; y < 55; y++) rowSpans[y] = 4; // narrow head chain
+  for (let y = 55; y < 95; y++) rowSpans[y] = 36; // wide forehead pendant
+
+  const split = maangTikkaService.detectMaangTikkaSplit(rowSpans);
+  expect(split.splitRow).toBeGreaterThanOrEqual(52);
+  expect(split.splitRow).toBeLessThanOrEqual(56);
+
+  jest.spyOn(maangTikkaService, 'splitMaangTikkaImage').mockResolvedValue({
+    chainUrl: 'data:image/png;base64,CHAIN',
+    pendantUrl: 'data:image/png;base64,PENDANT',
+    chainHeightRatio: 0.54,
+    pendantHeightRatio: 0.46,
+    chainWidthRatio: 0.25,
+  });
+
+  const piece = {
+    id: 10,
+    name: 'Bridal Maang Tikka',
+    category: 'Maang Tikka',
+    metal: 'Gold',
+    primaryImageUrl: 'http://localhost:5143/uploads/10/tikka.png',
+    images: [],
+  };
+
+  render(<JewelleryVisual piece={piece} foldMaangTikka />);
+
+  await waitFor(() => {
+    const pendantImg = screen.getByAltText('Bridal Maang Tikka');
+    expect(pendantImg).toHaveAttribute('src', 'data:image/png;base64,PENDANT');
+    expect(pendantImg.previousSibling).toBeNull();
+    expect(screen.queryByRole('img', { hidden: true })).toBe(pendantImg);
+  });
+});
+
+test('TryOnStudio wears 3+ ornaments simultaneously, supports same-zone layering, removal, and Single mode', () => {
+  let activePiece = null;
+  const necklace = {
+    id: 1,
+    name: 'Traditional Gold Necklace',
+    category: 'Necklace',
+    metal: 'Gold',
+    karat: 'Gold · WNE001',
+    tryOnZone: 'necklace',
+    defaultPos: { x: 50, y: 63, scale: 1.1 },
+    primaryImageUrl: null,
+    renderSvg: (c) => <svg data-testid="svg-necklace" className={c} />,
+  };
+  const chain = {
+    id: 2,
+    name: 'Gold Chain',
+    category: 'Chain',
+    metal: 'Gold',
+    karat: 'Gold · WCH001',
+    tryOnZone: 'necklace',
+    defaultPos: { x: 50, y: 60, scale: 1.05 },
+    primaryImageUrl: null,
+    renderSvg: (c) => <svg data-testid="svg-chain" className={c} />,
+  };
+  const earrings = {
+    id: 3,
+    name: 'Diamond Earrings',
+    category: 'Earrings',
+    metal: 'Diamond',
+    karat: 'Diamond · WER001',
+    tryOnZone: 'earrings',
+    defaultPos: { x: 50, y: 46, scale: 0.95 },
+    primaryImageUrl: null,
+    renderSvg: (c) => <svg data-testid="svg-earrings" className={c} />,
+  };
+  const tikka = {
+    id: 4,
+    name: 'Bridal Maang Tikka',
+    category: 'Maang Tikka',
+    metal: 'Gold',
+    karat: 'Gold · WMT001',
+    tryOnZone: 'maang-tikka',
+    defaultPos: { x: 50, y: 14, scale: 0.8 },
+    primaryImageUrl: null,
+    renderSvg: (c) => <svg data-testid="svg-tikka" className={c} />,
+  };
+  const ring = {
+    id: 5,
+    name: 'Silver Ring',
+    category: 'Ring',
+    metal: 'Silver',
+    karat: 'Silver · SRN01',
+    tryOnZone: 'ring',
+    defaultPos: { x: 50, y: 66, scale: 0.9 },
+    primaryImageUrl: null,
+    renderSvg: (c) => <svg data-testid="svg-ring" className={c} />,
+  };
+
+  activePiece = necklace;
+  const pieces = [necklace, chain, earrings, tikka, ring];
+
+  const { rerender } = render(
+    <TryOnStudio
+      mode="try-on"
+      pieces={pieces}
+      selectedPiece={activePiece}
+      selectedAudience="all"
+      selectedSubcategory="All"
+      onSelectAudience={jest.fn()}
+      onSelectSubcategory={jest.fn()}
+      onSelectMetal={jest.fn()}
+      onSelectPiece={(next) => {
+        activePiece = next;
+      }}
+    />
+  );
+
+  const rerenderWith = (nextPiece) => {
+    activePiece = nextPiece;
+    rerender(
+      <TryOnStudio
+        mode="try-on"
+        pieces={pieces}
+        selectedPiece={activePiece}
+        selectedAudience="all"
+        selectedSubcategory="All"
+        onSelectAudience={jest.fn()}
+        onSelectSubcategory={jest.fn()}
+        onSelectMetal={jest.fn()}
+        onSelectPiece={(next) => {
+          activePiece = next;
+        }}
+      />
+    );
+  };
+
+  // Select Earrings, Maang Tikka, and Ring across distinct zones -> 4 worn simultaneously
+  fireEvent.click(screen.getByText('Diamond Earrings'));
+  rerenderWith(activePiece);
+  fireEvent.click(screen.getByText('Bridal Maang Tikka'));
+  rerenderWith(activePiece);
+  fireEvent.click(screen.getByText('Silver Ring'));
+  rerenderWith(activePiece);
+
+  expect(screen.getByText(/Wearing \(4\):/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Multi-Wear: ON \(4\)/i })).toBeInTheDocument();
+  const stage = screen.getByLabelText('Virtual try-on stage');
+  expect(within(stage).getByTestId('svg-necklace')).toBeInTheDocument();
+  expect(within(stage).getByTestId('svg-earrings')).toBeInTheDocument();
+  expect(within(stage).getByTestId('svg-tikka')).toBeInTheDocument();
+  expect(screen.getByText('Finger:')).toBeInTheDocument();
+
+  // Layer a second neck ornament (Gold Chain) via '+' button -> 5 worn simultaneously
+  fireEvent.click(screen.getByRole('button', { name: /Layer Gold Chain onto look/i }));
+  rerenderWith(activePiece);
+  expect(screen.getByText(/Wearing \(5\):/i)).toBeInTheDocument();
+  expect(within(stage).getByTestId('svg-chain')).toBeInTheDocument();
+  expect(within(stage).getByTestId('svg-necklace')).toBeInTheDocument();
+
+  // Remove one worn ornament cleanly
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Diamond Earrings' }));
+  expect(screen.getByText(/Wearing \(4\):/i)).toBeInTheDocument();
+  expect(within(stage).queryByTestId('svg-earrings')).not.toBeInTheDocument();
+
+  // Switching Multi-Wear OFF keeps only the focused piece
+  fireEvent.click(screen.getByRole('button', { name: /Multi-Wear: ON/i }));
+  expect(screen.getByRole('button', { name: /Multi-Wear: OFF/i })).toBeInTheDocument();
+  expect(screen.getByText(/Wearing \(1\):/i)).toBeInTheDocument();
+});
+
+test('analyzeRingProductAsset identifies Gents Rings style and RingTryOnCanvas builds curved photo-wrap geometry', async () => {
+  const grmAnalysis = await analyzeRingProductAsset({
+    id: 29,
+    name: 'Gold Ring',
+    category: 'Gents Rings',
+    metalType: 'Gold',
+    description: '',
+    primaryImageUrl: null,
+  });
+  expect(grmAnalysis.style).toBe('signet');
+
+  const { startA, endA, visibleHalfW, rz } = RING_WRAP_ARC;
+  const rx = visibleHalfW / Math.cos(endA);
+  const geo = createCurvedRingWrapGeometry(rx, rz, 0.6, startA, endA, true, 16);
+  expect(geo).toBeTruthy();
+
+  const { positions, uvs } = computeCurvedRingWrapVertices(
+    rx,
+    rz,
+    0.6,
+    startA,
+    endA,
+    true,
+    16
+  );
+  const xs = [];
+  const zs = [];
+  const us = [];
+  for (let i = 0; i < positions.length; i += 3) {
+    xs.push(positions[i]);
+    zs.push(positions[i + 2]);
+  }
+  for (let i = 0; i < uvs.length; i += 2) {
+    us.push(uvs[i]);
+  }
+  expect(Math.min(...xs)).toBeCloseTo(-visibleHalfW, 2);
+  expect(Math.max(...xs)).toBeCloseTo(visibleHalfW, 2);
+  expect(Math.max(...xs)).toBeGreaterThan(RING_OCCLUDER_SCALE.x);
+  expect(Math.min(...zs)).toBeGreaterThan(0.1);
+  expect(Math.min(...us)).toBeCloseTo(0, 3);
+  expect(Math.max(...us)).toBeCloseTo(1, 3);
+});
+
+test('selectPrimaryFaceLandmarks picks largest foreground face and per-ear dragging keeps opposite ear anchored', async () => {
+  const smallBgFace = Array.from({ length: 468 }, () => ({ x: 0.2, y: 0.3 }));
+  smallBgFace[234] = { x: 0.16, y: 0.3 };
+  smallBgFace[454] = { x: 0.24, y: 0.3 };
+  smallBgFace[10] = { x: 0.2, y: 0.22 };
+  smallBgFace[152] = { x: 0.2, y: 0.38 };
+
+  const largeFgFace = Array.from({ length: 468 }, () => ({ x: 0.72, y: 0.5 }));
+  largeFgFace[10] = { x: 0.72, y: 0.2 };
+  largeFgFace[152] = { x: 0.72, y: 0.72 };
+  largeFgFace[33] = { x: 0.62, y: 0.38 };
+  largeFgFace[263] = { x: 0.82, y: 0.38 };
+  largeFgFace[234] = { x: 0.54, y: 0.44 };
+  largeFgFace[454] = { x: 0.90, y: 0.44 };
+  largeFgFace[177] = { x: 0.56, y: 0.52 };
+  largeFgFace[401] = { x: 0.88, y: 0.52 };
+  largeFgFace[1] = { x: 0.72, y: 0.48 };
+  largeFgFace[279] = { x: 0.75, y: 0.48 };
+
+  expect(selectPrimaryFaceLandmarks([smallBgFace, largeFgFace])).toBe(largeFgFace);
+
+  jest.spyOn(mediapipeTryOn, 'getFaceLandmarker').mockResolvedValue({
+    detect: () => ({ faceLandmarks: [smallBgFace, largeFgFace] }),
+  });
+
+  const earrings = {
+    id: 404,
+    name: 'Test Drop Earrings',
+    category: 'Earrings',
+    metal: 'Gold',
+    gender: 'Female',
+    tryOnZone: 'earrings',
+    renderSvg: (c) => <svg data-testid="ear-svg" className={c} />,
+  };
+
+  render(
+    <TryOnStudio
+      mode="upload"
+      uploadedImage="data:image/png;base64,PORTRAIT"
+      pieces={[earrings]}
+      selectedPiece={earrings}
+      selectedAudience="all"
+      selectedSubcategory="All"
+      onSelectAudience={jest.fn()}
+      onSelectSubcategory={jest.fn()}
+      onSelectMetal={jest.fn()}
+      onSelectPiece={jest.fn()}
+    />
+  );
+
+  const stage = screen.getByLabelText('Virtual try-on stage');
+  stage.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 1000,
+    height: 625,
+    right: 1000,
+    bottom: 625,
+  });
+
+  const portrait = screen.getByAltText('Uploaded portrait for jewellery try-on');
+  Object.defineProperty(portrait, 'complete', { value: true });
+  Object.defineProperty(portrait, 'naturalWidth', { value: 1000 });
+  Object.defineProperty(portrait, 'naturalHeight', { value: 625 });
+  fireEvent.load(portrait);
+
+  await waitFor(() => {
+    expect(within(stage).getAllByTestId('ear-svg')).toHaveLength(2);
+  });
+
+  const svgs = within(stage).getAllByTestId('ear-svg');
+  const firstEar = svgs[0].closest('[role="presentation"]');
+  const secondEar = svgs[1].closest('[role="presentation"]');
+  const initialFirstLeft = parseFloat(firstEar.style.left);
+
+  // Drag ONLY the second ear by a small delta; neither ear should jump to the opposite side
+  fireEvent.pointerDown(secondEar, { clientX: 909, clientY: 300 });
+  fireEvent(
+    stage,
+    new MouseEvent('pointermove', { bubbles: true, clientX: 930, clientY: 305 })
+  );
+  fireEvent.pointerUp(stage);
+
+  expect(parseFloat(firstEar.style.left)).toBeCloseTo(initialFirstLeft, 2);
+  expect(parseFloat(secondEar.style.left)).toBeCloseTo(93, 1);
+});
+
+test('analyzeNecklaceGeometry measures inner collar U-opening and collar level accurately', () => {
+  const height = 100;
+  const width = 100;
+  const rows = Array.from({ length: height }, (_, y) => {
+    if (y < 40) {
+      // Two collar arms separated by a 60px inner neck opening
+      return { minX: 12, maxX: 88, gapWidth: 60 };
+    }
+    return { minX: 18, maxX: 82, gapWidth: 0 };
+  });
+
+  const openGeo = analyzeNecklaceGeometry(rows, width, height);
+  expect(openGeo.innerOpeningRatio).toBeCloseTo(0.6, 2);
+  expect(openGeo.collarYRatio).toBeGreaterThanOrEqual(0.18);
+  expect(openGeo.collarYRatio).toBeLessThanOrEqual(0.26);
+
+  // Dense choker fallback stays bounded when no center gap exists
+  const solidRows = Array.from({ length: height }, () => ({
+    minX: 10,
+    maxX: 90,
+    gapWidth: 0,
+  }));
+  const solidGeo = analyzeNecklaceGeometry(solidRows, width, height);
+  expect(solidGeo.innerOpeningRatio).toBeCloseTo(0.56, 2);
+
+  // Rear wire + extender rings above ornate front crescent are cropped off
+  const extenderRows = Array.from({ length: height }, (_, y) => {
+    if (y < 52) {
+      return { rMin: 18, rMax: 82, gapWidth: y < 20 ? 18 : 76 };
+    }
+    return { rMin: 6, rMax: 94, gapWidth: y < 82 ? 78 : 0 };
+  });
+  const extenderFg = Array.from({ length: height }, (_, y) => (y < 52 ? 5 : 28));
+  const extGeo = analyzeNecklaceGeometry(extenderRows, width, height, 0, extenderFg);
+  expect(extGeo.hasRearWireExtender).toBe(true);
+  expect(extGeo.frontCropStartY).toBeGreaterThanOrEqual(42);
+
+  // Closed-loop chain removes upper rear-of-neck loop and keeps front U crescent
+  const loopRows = Array.from({ length: height }, (_, y) => {
+    if (y < 14) return { rMin: 35, rMax: 65, gapWidth: 6 };
+    if (y < 85) return { rMin: 22, rMax: 78, gapWidth: 52 };
+    return { rMin: 28, rMax: 72, gapWidth: 0 };
+  });
+  const loopFg = Array.from({ length: height }, () => 18);
+  const loopGeo = analyzeNecklaceGeometry(loopRows, width, height, 20, loopFg);
+  expect(loopGeo.hasTopCenterClasp).toBe(true);
+  expect(loopGeo.frontCropStartY).toBeGreaterThanOrEqual(38);
+
+  // Tall closed chains (e.g. GGC001) retain upper neck-wrapping chain arms (~24% top clasp trim only)
+  const tallChainH = 240;
+  const tallChainW = 72;
+  const tallChainRows = Array.from({ length: tallChainH }, (_, y) => {
+    if (y < 24) return { rMin: 24, rMax: 48, gapWidth: 6 };
+    if (y < 210) return { rMin: 12, rMax: 60, gapWidth: 34 };
+    return { rMin: 16, rMax: 56, gapWidth: 0 };
+  });
+  const tallChainFg = Array.from({ length: tallChainH }, () => 12);
+  const tallGeo = analyzeNecklaceGeometry(tallChainRows, tallChainW, tallChainH, 24, tallChainFg);
+  expect(tallGeo.hasTopCenterClasp).toBe(true);
+  expect(tallGeo.frontCropStartY).toBeGreaterThanOrEqual(45);
+  expect(tallGeo.frontCropStartY).toBeLessThanOrEqual(70);
+
+  // Asymmetric single-tip open U-collar (one end slightly taller at left corner) must NOT crop
+  const asymRows = Array.from({ length: height }, (_, y) => {
+    if (y < 12) return { rMin: 6, rMax: 18, gapWidth: 0 };
+    if (y < 52) return { rMin: 8, rMax: 92, gapWidth: 74 - y * 0.4 };
+    return { rMin: 20, rMax: 80, gapWidth: 0 };
+  });
+  const asymFg = Array.from({ length: height }, (_, y) => (y < 12 ? 3 : y < 52 ? 18 : 60));
+  const asymGeo = analyzeNecklaceGeometry(asymRows, width, height, 0, asymFg);
+  expect(asymGeo.hasTopCenterClasp).toBe(false);
+  expect(asymGeo.hasRearWireExtender).toBe(false);
+  expect(asymGeo.frontCropStartY).toBe(0);
+});
+
+test('unwrapAndMapChainToU normalizes diagonal, circular, and asymmetric loops into a symmetric U-shape', () => {
+  // Construct a diagonal ellipse loop tilted 35 deg (like RGC001 / DGC001)
+  const w = 220;
+  const h = 220;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const cx = w / 2;
+  const cy = h / 2;
+  const angle = (35 * Math.PI) / 180;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const rx = dx * cosA + dy * sinA;
+      const ry = -dx * sinA + dy * cosA;
+      const dist = Math.hypot(rx / 72, ry / 44);
+      if (dist >= 0.84 && dist <= 1.16) {
+        const idx = (y * w + x) * 4;
+        data[idx] = 212;
+        data[idx + 1] = 175;
+        data[idx + 2] = 55;
+        data[idx + 3] = 255;
+      }
+    }
+  }
+
+  // Mock 2D canvas context in jsdom so createImageData / putImageData / getImageData operate on real pixel buffers
+  const canvasBuffers = new WeakMap();
+  const ctxSpy = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function () {
+    const canvas = this;
+    return {
+      createImageData: (cw, ch) => ({
+        width: cw,
+        height: ch,
+        data: new Uint8ClampedArray(cw * ch * 4),
+      }),
+      putImageData: (imgData) => {
+        canvasBuffers.set(canvas, imgData);
+      },
+      save: () => {},
+      restore: () => {},
+      drawImage: (src) => {
+        const srcData = canvasBuffers.get(src);
+        if (srcData) canvasBuffers.set(canvas, srcData);
+      },
+      getImageData: () => canvasBuffers.get(canvas) || {
+        width: canvas.width,
+        height: canvas.height,
+        data: new Uint8ClampedArray(canvas.width * canvas.height * 4),
+      },
+    };
+  });
+
+  try {
+    const mapped = unwrapAndMapChainToU(data, w, h, 20, 20, 180, 180, false);
+    expect(mapped).not.toBeNull();
+    expect(mapped.isClosedChain).toBe(true);
+    expect(mapped.width).toBe(380);
+    expect(mapped.height).toBe(285);
+    expect(mapped.innerOpeningRatio).toBeGreaterThanOrEqual(0.82);
+
+    // Verify the output canvas reaches both left/right neck curves and keeps an open top center
+    const outCtx = mapped.canvas.getContext('2d');
+    const outData = outCtx.getImageData(0, 0, mapped.width, mapped.height).data;
+    let leftCount = 0;
+    let rightCount = 0;
+    let topCenterCount = 0;
+    let minOutX = mapped.width;
+    let maxOutX = -1;
+    for (let y = 0; y < mapped.height; y++) {
+      for (let x = 0; x < mapped.width; x++) {
+        if (outData[(y * mapped.width + x) * 4 + 3] > 20) {
+          if (x < mapped.width * 0.48) leftCount++;
+          else if (x > mapped.width * 0.52) rightCount++;
+          if (y < mapped.height * 0.3 && Math.abs(x - mapped.width / 2) < 25) topCenterCount++;
+          if (x < minOutX) minOutX = x;
+          if (x > maxOutX) maxOutX = x;
+        }
+      }
+    }
+    expect(leftCount).toBeGreaterThan(200);
+    expect(rightCount).toBeGreaterThan(200);
+    expect(topCenterCount).toBe(0);
+    expect(minOutX).toBeLessThan(mapped.width * 0.14);
+    expect(maxOutX).toBeGreaterThan(mapped.width * 0.86);
+
+    // Tall narrow uniform-gauge loop (e.g. GGC001) also unwraps via elliptical rays into wide U-shape
+    const tw = 120;
+    const th = 300;
+    const tallData = new Uint8ClampedArray(tw * th * 4);
+    for (let y = 0; y < th; y++) {
+      for (let x = 0; x < tw; x++) {
+        const dx = x - tw / 2;
+        const dy = y - th / 2;
+        const f = Math.hypot(dx / 38, dy / 132) - 1;
+        const grad = Math.hypot(dx / (38 * 38), dy / (132 * 132)) || 1;
+        if (Math.abs(f) / grad <= 6.5) {
+          const idx = (y * tw + x) * 4;
+          tallData[idx] = 212;
+          tallData[idx + 1] = 175;
+          tallData[idx + 2] = 55;
+          tallData[idx + 3] = 255;
+        }
+      }
+    }
+    const tallMapped = unwrapAndMapChainToU(tallData, tw, th, 10, 10, 100, 280, false);
+    expect(tallMapped).not.toBeNull();
+    expect(tallMapped.width).toBe(380);
+    expect(tallMapped.height).toBe(285);
+
+    // Inject an isolated black shadow spot onto the lower-right segment and confirm healing restores bright metallic tone
+    const spottedData = new Uint8ClampedArray(data);
+    for (let y = Math.floor(h * 0.56); y <= Math.ceil(h * 0.68); y++) {
+      for (let x = Math.floor(w * 0.62); x <= Math.ceil(w * 0.85); x++) {
+        const idx = (y * w + x) * 4;
+        if (spottedData[idx + 3] > 20) {
+          spottedData[idx] = 20;
+          spottedData[idx + 1] = 12;
+          spottedData[idx + 2] = 6;
+        }
+      }
+    }
+    const healedMapped = unwrapAndMapChainToU(spottedData, w, h, 20, 20, 180, 180, false);
+    expect(healedMapped).not.toBeNull();
+    const healedOut = healedMapped.canvas.getContext('2d').getImageData(0, 0, healedMapped.width, healedMapped.height).data;
+    let darkPixelsLeft = 0;
+    for (let y = 0; y < healedMapped.height - 20; y++) {
+      for (let x = 0; x < healedMapped.width; x++) {
+        const off = (y * healedMapped.width + x) * 4;
+        if (healedOut[off + 3] > 180 && healedOut[off] < 60 && healedOut[off + 1] < 45) {
+          darkPixelsLeft++;
+        }
+      }
+    }
+    expect(darkPixelsLeft).toBeLessThan(25);
+
+    // Necklaces with a rear wire extender must be bypassed
+    expect(unwrapAndMapChainToU(data, w, h, 20, 20, 180, 180, true)).toBeNull();
+  } finally {
+    ctxSpy.mockRestore();
+  }
+});
+
+test('classifyNosePinShape separates horizontal nose hoops from solid studs', () => {
+  const hoop = classifyNosePinShape(180, 95, 0.08);
+  expect(hoop.isHoop).toBe(true);
+  expect(hoop.needsVerticalRotate).toBe(true);
+
+  const stud = classifyNosePinShape(110, 130, 0.72);
+  expect(stud.isHoop).toBe(false);
+  expect(stud.needsVerticalRotate).toBe(false);
+});
+
+test('detectNoseStudFrontBounds keeps only the front jewel portion when stem and back screw exist', () => {
+  // Left front jewel (cols 0..49, tall) + middle pin stem (cols 50..69, thin) + right screw back (cols 70..99)
+  const leftFrontCols = Array.from({ length: 100 }, (_, x) => {
+    if (x < 50) return 80;
+    if (x < 70) return 18;
+    return 56;
+  });
+  const leftResult = detectNoseStudFrontBounds(leftFrontCols, 100, 80, {
+    leftDetailScore: 0.35,
+    rightDetailScore: 0.04,
+  });
+  expect(leftResult.hasBackPiece).toBe(true);
+  expect(leftResult.frontSide).toBe('left');
+  expect(leftResult.cutEndX).toBeLessThanOrEqual(52);
+
+  // Opposite orientation: left screw back (cols 0..29) + stem (cols 30..45) + right floral front (cols 46..99)
+  const rightFrontCols = Array.from({ length: 100 }, (_, x) => {
+    if (x < 30) return 52;
+    if (x < 46) return 18;
+    return 82;
+  });
+  const rightResult = detectNoseStudFrontBounds(rightFrontCols, 100, 82, {
+    leftDetailScore: 0.03,
+    rightDetailScore: 0.4,
+  });
+  expect(rightResult.hasBackPiece).toBe(true);
+  expect(rightResult.frontSide).toBe('right');
+  expect(rightResult.cutStartX).toBeGreaterThanOrEqual(44);
+
+  // Symmetric front-only stud remains intact
+  const symCols = Array.from({ length: 80 }, () => 78);
+  expect(detectNoseStudFrontBounds(symCols, 80, 78).hasBackPiece).toBe(false);
+});
+
+test('supports switching nose pin manually between Left and Right nostrils', () => {
+  const faceLandmarks = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.5 }));
+  faceLandmarks[10] = { x: 0.5, y: 0.2 };
+  faceLandmarks[152] = { x: 0.5, y: 0.72 };
+  faceLandmarks[33] = { x: 0.4, y: 0.36 };
+  faceLandmarks[263] = { x: 0.6, y: 0.36 };
+  faceLandmarks[234] = { x: 0.32, y: 0.44 };
+  faceLandmarks[454] = { x: 0.68, y: 0.44 };
+  faceLandmarks[1] = { x: 0.5, y: 0.48 };
+  faceLandmarks[279] = { x: 0.55, y: 0.49 };
+  faceLandmarks[278] = { x: 0.54, y: 0.47 };
+  faceLandmarks[49] = { x: 0.45, y: 0.49 };
+  faceLandmarks[48] = { x: 0.46, y: 0.47 };
+
+  const leftNose = computeFaceAnchors(faceLandmarks, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    noseSide: 'left',
+  });
+  const rightNose = computeFaceAnchors(faceLandmarks, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    noseSide: 'right',
+  });
+
+  expect(leftNose.anchors[0].noseSide).toBe('left');
+  expect(leftNose.anchors[0].x).toBeLessThan(50);
+  expect(rightNose.anchors[0].noseSide).toBe('right');
+  expect(rightNose.anchors[0].x).toBeGreaterThan(50);
+
+  const nosePin = {
+    id: 5,
+    name: 'Gold Nose Pin',
+    category: 'Nose Pin',
+    itemCode: 'WNP001',
+    tryOnZone: 'nosepin',
+    defaultPos: { x: 52, y: 40, scale: 1 },
+    renderSvg: (c) => <svg data-testid="svg-nosepin" className={c} />,
+  };
+
+  render(
+    <TryOnStudio
+      pieces={[nosePin]}
+      selectedPiece={nosePin}
+      mode="preview"
+      onSelectPiece={jest.fn()}
+    />
+  );
+
+  const leftBtn = screen.getByRole('button', { name: 'Left' });
+  const rightBtn = screen.getByRole('button', { name: 'Right' });
+  expect(leftBtn).toBeInTheDocument();
+  expect(rightBtn).toBeInTheDocument();
+
+  fireEvent.click(leftBtn);
+  expect(leftBtn.className).toContain('gold-shimmer-btn');
+
+  fireEvent.click(rightBtn);
+  expect(rightBtn.className).toContain('gold-shimmer-btn');
+
+  // Side view facing left keeps the nose pin back on the visible right-side nostril wing (away from left nose tip)
+  const leftSideView = faceLandmarks.map((pt) => ({ ...pt }));
+  leftSideView[1] = { x: 0.36, y: 0.48 }; // noseTip projects left in profile
+  leftSideView[279] = { x: 0.49, y: 0.49 }; // visible right-side alar wing sits back toward cheek
+  leftSideView[278] = { x: 0.48, y: 0.47 };
+
+  const sideNose = computeFaceAnchors(leftSideView, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    noseSide: 'right',
+  });
+  expect(sideNose.anchors[0].x).toBeGreaterThan(46);
+  expect(sideNose.anchors[0].y).toBeLessThan(rightNose.anchors[0].y);
+});
+
+test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelets, and wrap 360° around the wrist', () => {
+  const mkHand = (indexX, pinkyX, tiltZ = 0) => {
+    const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+    lm[0] = { x: 0.5, y: 0.78, z: 0 };
+    lm[5] = { x: indexX, y: 0.52, z: -tiltZ };
+    lm[9] = { x: 0.5, y: 0.50, z: 0 };
+    lm[17] = { x: pinkyX, y: 0.55, z: tiltZ };
+    return lm;
+  };
+
+  // Matches computeRing3DPose live Chrome orientation convention (Front on knuckles, Back on palm)
+  const wristFront = computeBracelet3DPose(mkHand(0.58, 0.40), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const wristBack = computeBracelet3DPose(mkHand(0.40, 0.58), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const ringPose = computeRing3DPose(mkHand(0.58, 0.40), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const wristPose = wristFront;
+  expect(wristFront.zone).toBe('bracelet');
+  expect(wristFront.fingerRadiusPx).toBeGreaterThan(ringPose.fingerRadiusPx);
+  expect(wristFront.dorsalNormal.z).toBeGreaterThan(0.9);
+  expect(wristFront.trackedLabel).toContain('Front');
+  expect(wristBack.dorsalNormal.z).toBeLessThan(-0.9);
+  expect(wristBack.trackedLabel).toContain('Back');
+
+  // Sideways 90° rotation keeps physical wrist width constant (no collapse) & reports Left/Right Side
+  const wristSide = computeBracelet3DPose(mkHand(0.50, 0.50, 0.09), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(Math.abs(wristSide.dorsalNormal.x)).toBeGreaterThan(0.9);
+  expect(wristSide.trackedLabel).toMatch(/Left Side|Right Side/);
+  expect(wristSide.wristWidthPx).toBeGreaterThan(ringPose.fingerRadiusPx * 2);
+
+  // Great-circle slerp3 smoothly turns 180° around the wrist without collapsing to zero
+  const midFlip = smoothBraceletPose(wristFront, wristBack);
+  expect(
+    Math.hypot(midFlip.dorsalNormal.x, midFlip.dorsalNormal.y, midFlip.dorsalNormal.z)
+  ).toBeCloseTo(1, 3);
+
+  // Turning wrist changes dorsal normal X cleanly
+  const turnedL = computeBracelet3DPose(mkHand(0.58, 0.40, -0.06), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const turnedR = computeBracelet3DPose(mkHand(0.58, 0.40, 0.06), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(turnedL.dorsalNormal.x).not.toBeCloseTo(turnedR.dorsalNormal.x, 1);
+
+  // Smoothing retains wrist identity and damps small jitter
+  const smoothed = smoothBraceletPose(wristPose, {
+    ...wristPose,
+    centerTx: wristPose.centerTx + 2,
+  });
+  expect(smoothed.centerTx).toBeGreaterThan(wristPose.centerTx);
+  expect(smoothed.centerTx).toBeLessThan(wristPose.centerTx + 2);
+
+  // PoseLandmarker fallback produces valid 3D wrist pose when hand is absent
+  const poseLm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.9, presence: 0.9 }));
+  poseLm[13] = { x: 0.3, y: 0.75, z: 0, visibility: 0.9, presence: 0.9 };
+  poseLm[15] = { x: 0.42, y: 0.52, z: 0, visibility: 0.95, presence: 0.95 };
+  const poseWrist = computePoseBracelet3DPose(poseLm, { boxW: 1280, boxH: 720 });
+  expect(poseWrist).toBeTruthy();
+  expect(poseWrist.fingerRadiusPx).toBeGreaterThan(0);
+
+  // Polar unwrap detects circular hollow bracelet (e.g. tennis / Cuban link)
+  const size = 120;
+  const circleData = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot(x - 60, y - 60);
+      if (r >= 40 && r <= 50) {
+        const idx = (y * size + x) * 4;
+        circleData[idx] = 225;
+        circleData[idx + 1] = 185;
+        circleData[idx + 2] = 95;
+        circleData[idx + 3] = 255;
+      }
+    }
+  }
+  const strip = polarUnwrapBraceletData(circleData, size, size, 256, 48);
+  expect(strip).toBeTruthy();
+  expect(strip.width).toBe(256);
+  expect(strip.height).toBe(48);
+  expect(strip.stripAspect).toBeGreaterThan(2.6);
+
+  // Closed 360° oval wrist geometry wraps cleanly outside the wrist occluder
+  const wrap = computeFullWrapStripVertices(1.05, 0.76, 0.4, 48);
+  const zs = [];
+  const xs = [];
+  for (let i = 0; i < wrap.positions.length; i += 3) {
+    xs.push(wrap.positions[i]);
+    zs.push(wrap.positions[i + 2]);
+  }
+  expect(Math.max(...xs)).toBeGreaterThan(BRACELET_OCCLUDER_SCALE.x);
+  expect(Math.min(...zs)).toBeLessThan(-0.7);
+  expect(Math.max(...zs)).toBeGreaterThan(0.7);
+
+  // Open-cuff back image (far upper arch + two end-caps with open gap in middle)
+  const bw = 120;
+  const bh = 80;
+  const backCuff = new Uint8ClampedArray(bw * bh * 4);
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const inTopArch = y >= 10 && y <= 24 && x >= 10 && x <= 110;
+      const inEndCaps = y >= 54 && y <= 70 && ((x >= 10 && x <= 44) || (x >= 76 && x <= 110));
+      if (inTopArch || inEndCaps) {
+        backCuff[(y * bw + x) * 4 + 3] = 255;
+      }
+    }
+  }
+  const cutY = detectBackArcCutY(backCuff, bw, bh);
+  expect(cutY).not.toBeNull();
+  expect(cutY).toBeGreaterThanOrEqual(24);
+  expect(cutY).toBeLessThanOrEqual(54);
+
+  // Per-user wrist measurement & Front View / Back View switcher in TryOnStudio
+  expect(wristPose.wristWidthPx).toBeGreaterThan(0);
+  expect(wristPose.trackedLabel).toContain('px');
+
+  const braceletPiece = {
+    id: 49,
+    name: 'Gents Gold Bracelet',
+    category: 'Gents Bracelet',
+    metal: 'Gold',
+    tryOnZone: 'bracelet',
+    defaultPos: { x: 50, y: 60, scale: 1 },
+    renderSvg: (c) => <svg data-testid="svg-bracelet" className={c} />,
+  };
+  render(
+    <TryOnStudio
+      mode="preview"
+      pieces={[braceletPiece]}
+      selectedPiece={braceletPiece}
+      onSelectPiece={jest.fn()}
+    />
+  );
+  const frontViewBtn = screen.getByRole('button', { name: 'Front View' });
+  const backViewBtn = screen.getByRole('button', { name: 'Back View' });
+  expect(frontViewBtn).toBeInTheDocument();
+  expect(backViewBtn).toBeInTheDocument();
+  expect(frontViewBtn.className).toContain('gold-shimmer-btn');
+  fireEvent.click(backViewBtn);
+  expect(backViewBtn.className).toContain('gold-shimmer-btn');
+
+  // Domed comfort-fit bracelet geometry bows outward at center and shades edges darker than front
+  const domed = computeDomedBraceletArcVertices(1.05, 0.77, 0.6, Math.PI, 0, true, 16, 4, 0.04);
+  const strideY = 5;
+  const centerMidIdx = (8 * strideY + 2) * 3; // front center, middle vertical row
+  const centerRimIdx = (8 * strideY + 0) * 3; // front center, bottom rim
+  const sideMidIdx = (0 * strideY + 2) * 3;   // far left edge, middle vertical row
+  expect(domed.positions[centerMidIdx + 2]).toBeGreaterThan(domed.positions[centerRimIdx + 2]);
+  expect(domed.colors[centerMidIdx]).toBeGreaterThan(domed.colors[sideMidIdx]);
+});
+
+test('multi-person try-on adapts cleanly across faces, distances, head turns, and screen sizes', () => {
+  const makePerson = ({ cx = 0.5, cy = 0.42, spanX = 0.24, spanY = 0.34, yawShift = 0 } = {}) => {
+    const lm = Array.from({ length: 468 }, () => ({ x: cx, y: cy, z: 0 }));
+    lm[10] = { x: cx, y: cy - spanY * 0.5, z: 0 };
+    lm[151] = { x: cx, y: cy - spanY * 0.36, z: 0 };
+    lm[9] = { x: cx, y: cy - spanY * 0.22, z: 0 };
+    lm[152] = { x: cx, y: cy + spanY * 0.5, z: 0 };
+    lm[33] = { x: cx - spanX * 0.28 + yawShift * 0.3, y: cy - spanY * 0.1, z: 0 };
+    lm[263] = { x: cx + spanX * 0.28 + yawShift * 0.3, y: cy - spanY * 0.1, z: 0 };
+    lm[234] = { x: cx - spanX * 0.5, y: cy, z: 0 };
+    lm[454] = { x: cx + spanX * 0.5, y: cy, z: 0 };
+    lm[177] = { x: cx - spanX * 0.45, y: cy + spanY * 0.22, z: 0 };
+    lm[401] = { x: cx + spanX * 0.45, y: cy + spanY * 0.22, z: 0 };
+    lm[1] = { x: cx + yawShift, y: cy + spanY * 0.08, z: -0.05 };
+    lm[279] = { x: cx + spanX * 0.12 + yawShift, y: cy + spanY * 0.11, z: -0.02 };
+    lm[278] = { x: cx + spanX * 0.1 + yawShift, y: cy + spanY * 0.08, z: -0.02 };
+    lm[49] = { x: cx - spanX * 0.12 + yawShift, y: cy + spanY * 0.11, z: -0.02 };
+    lm[48] = { x: cx - spanX * 0.1 + yawShift, y: cy + spanY * 0.08, z: -0.02 };
+    return lm;
+  };
+
+  // Foreground pose matching foreground face beats a background coworker pose
+  const fgFace = makePerson({ cx: 0.48, spanX: 0.24 });
+  const bgPose = Array.from({ length: 33 }, () => ({ x: 0.85, y: 0.45, visibility: 0.9, presence: 0.9 }));
+  bgPose[0] = { x: 0.85, y: 0.3, visibility: 0.9, presence: 0.9 };
+  bgPose[11] = { x: 0.78, y: 0.55, visibility: 0.9, presence: 0.9 };
+  bgPose[12] = { x: 0.92, y: 0.55, visibility: 0.9, presence: 0.9 };
+  const fgPose = Array.from({ length: 33 }, () => ({ x: 0.48, y: 0.75, visibility: 0.95, presence: 0.95 }));
+  fgPose[0] = { x: 0.48, y: 0.42, visibility: 0.95, presence: 0.95 };
+  fgPose[11] = { x: 0.28, y: 0.79, visibility: 0.95, presence: 0.95 };
+  fgPose[12] = { x: 0.68, y: 0.79, visibility: 0.95, presence: 0.95 };
+  expect(selectPrimaryPoseLandmarks([bgPose, fgPose], fgFace)).toBe(fgPose);
+
+  // Necklace sits anatomically on the collarbone between chin (59%) and shoulders (79%) rather than dropping to shoulder line
+  const collar = computeNecklaceBodyAnchor(fgPose, {
+    faceLandmarks: fgFace,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+    category: 'Necklace',
+  });
+  expect(collar.anchors[0].x).toBeGreaterThan(47);
+  expect(collar.anchors[0].x).toBeLessThan(49);
+  expect(collar.anchors[0].y).toBeGreaterThan(75);
+  expect(collar.anchors[0].y).toBeLessThan(84);
+
+  // Maang Tikka stays anchored at the upper forehead hairline (~25%), never flying off above landmark 10
+  const tikka = computeFaceAnchors(fgFace, 'maang-tikka', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(tikka.anchors[0].y).toBeGreaterThan(23);
+  expect(tikka.anchors[0].y).toBeLessThan(30);
+
+  // Narrow mobile viewport (375px) scales down proportionally with face pixel size compared to desktop (845px)
+  const earDesktop = computeFaceAnchors(fgFace, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  const earMobile = computeFaceAnchors(fgFace, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 375,
+    boxH: 340,
+    mirrored: false,
+  });
+  expect(earMobile.anchors[0].scale).toBeLessThan(earDesktop.anchors[0].scale * 0.65);
+
+  // Subtle ~12deg turn hides the occluded far-side ear so it never sticks onto the cheek
+  const turnedGirl = makePerson({ cx: 0.5, spanX: 0.24, yawShift: -0.05 });
+  const turnedEars = computeFaceAnchors(turnedGirl, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(turnedEars.anchors[0].opacity).toBe(0);
+  expect(turnedEars.anchors[1].opacity).toBe(1);
+
+  // Shorter forehead shrinks Maang Tikka scale cleanly while preserving flexible head-chain reach
+  const shortForehead = makePerson({ cx: 0.5, spanX: 0.24, spanY: 0.34 });
+  shortForehead[10] = { x: 0.5, y: 0.285, z: 0 };
+  const tikkaShort = computeFaceAnchors(shortForehead, 'maang-tikka', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(tikkaShort.anchors[0].scale).toBeLessThan(tikka.anchors[0].scale);
+  expect(tikkaShort.anchors[0].chainFlexPct).toBeGreaterThanOrEqual(88);
+
+  // Backlit tall forehead (skin RGB 127,111,98 vs backlit hair RGB 89,106,116 below bright wall) detects high hairline (~1.44x)
+  let mockImgMode = 'backlit';
+  const mockCanvas = document.createElement('canvas');
+  mockCanvas.width = 100;
+  mockCanvas.height = 100;
+  jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+    drawImage: jest.fn(),
+    getImageData: (_x, _y, w, h) => {
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let py = 0; py < h; py++) {
+        for (let px = 0; px < w; px++) {
+          let r = 127; let g = 111; let b = 98; // skin y=44..99
+          if (py < 24) { r = 247; g = 255; b = 255; }
+          else if (py < 44) {
+            if (mockImgMode === 'parted' && Math.abs(px - 47) <= 1) {
+              r = 135; g = 115; b = 98; // visible parting peak at -3px
+            } else if (mockImgMode === 'backlit') {
+              r = 89; g = 106; b = 116; // backlit dark hair y=24..43
+            } else {
+              r = 60; g = 65; b = 70;
+            }
+          } else if (mockImgMode !== 'backlit') {
+            r = 135; g = 115; b = 98;
+          }
+          const idx = (py * w + px) * 4;
+          data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
+        }
+      }
+      return { data };
+    },
+  }));
+  const backlit = sampleForeheadHairline(
+    mockCanvas,
+    { px: 50, py: 80 }, // glabella
+    { px: 50, py: 55 }, // landmark 10 (browTo10 = 25px, actual hairline at y=44 -> 36px = 1.44x)
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(backlit.hairlineMult).toBeGreaterThan(1.32);
+  expect(backlit.hairlineMult).toBeLessThan(1.60);
+  expect(backlit.partingOffsetMult).toBe(0);
+  expect(backlit.ambientLight.brightness).toBeLessThan(1.0);
+  expect(backlit.ambientLight.brightness).toBeGreaterThan(0.8);
+
+  // Visible middle hair partition (e.g. skin parting shifted slightly left at x=47) & src-change cache invalidation
+  mockImgMode = 'parted';
+  const partedImg = document.createElement('img');
+  partedImg.src = 'https://example.test/person-a.jpg';
+  Object.defineProperty(partedImg, 'naturalWidth', { value: 100 });
+  Object.defineProperty(partedImg, 'naturalHeight', { value: 100 });
+  const parted = sampleForeheadHairline(
+    partedImg,
+    { px: 50, py: 80 },
+    { px: 50, py: 55 },
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(parted.partingOffsetMult).toBeLessThan(-0.04);
+  partedImg.src = 'https://example.test/person-b.jpg';
+  mockImgMode = 'unparted';
+  const unparted = sampleForeheadHairline(
+    partedImg,
+    { px: 50, py: 80 },
+    { px: 50, py: 55 },
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(unparted.partingOffsetMult).toBe(0);
+
+  // Per-face forehead geometry detects width, height, centre, eyebrow line, hairline & chain length
+  const wideFace = makePerson({ cx: 0.5, spanX: 0.30, spanY: 0.38 });
+  wideFace[54] = { x: 0.36, y: 0.28, z: 0 };
+  wideFace[284] = { x: 0.64, y: 0.28, z: 0 };
+  wideFace[105] = { x: 0.43, y: 0.32, z: 0 };
+  wideFace[334] = { x: 0.57, y: 0.32, z: 0 };
+  const geoWide = analyzeForeheadGeometry(wideFace, { mediaW: 1280, mediaH: 720, boxW: 845, boxH: 528, mirrored: false });
+  expect(geoWide.foreheadWidthPx).toBeGreaterThan(200);
+  expect(geoWide.foreheadHeightPx).toBeGreaterThan(40);
+  expect(geoWide.foreheadCenter.x).toBeCloseTo(50, 0);
+  expect(geoWide.eyebrowPosition.y).toBeLessThan(34);
+  expect(geoWide.estimatedHairline.y).toBeLessThan(geoWide.foreheadCenter.y);
+  expect(geoWide.chainLengthPx).toBeGreaterThan(15);
+
+  // Automatic forehead positioning renders cleanly without manual Pos X / Pos Y sliders, while Size & Angle remain active
+  const tikkaPiece = {
+    id: 44,
+    name: 'Rosegold Maang Tikka',
+    category: 'Maang Tikka',
+    itemCode: 'RMT001',
+    tryOnZone: 'maang-tikka',
+    defaultPos: { x: 50, y: 14, scale: 0.8 },
+    renderSvg: (c) => <svg data-testid="svg-tikka-manual" className={c} />,
+  };
+  render(
+    <TryOnStudio
+      pieces={[tikkaPiece]}
+      selectedPiece={tikkaPiece}
+      mode="preview"
+      onSelectPiece={jest.fn()}
+    />
+  );
+  expect(screen.queryByLabelText('Pos X')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Pos Y')).not.toBeInTheDocument();
+  const angleSlider = screen.getByLabelText('Angle');
+  fireEvent.change(angleSlider, { target: { value: '12' } });
+  const stageEl = screen.getByLabelText('Virtual try-on stage');
+  const overlayDiv = within(stageEl).getByTestId('svg-tikka-manual').closest('div[role="presentation"]');
+  expect(overlayDiv.style.transform).toContain('rotate(12deg)');
+});
+
+test('opening a product card displays its full list and count of uploaded images in both Homepage and Catalog Admin', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    const u = String(url);
+    if (u.endsWith('/api/products/1/images')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          { imageId: 17, imagePath: '/uploads/1/WNE001.png', isPrimary: true, displayOrder: 1 },
+          { imageId: 44, imagePath: '/uploads/1/WNE001_2.png', isPrimary: false, displayOrder: 2 },
+        ],
+      });
+    }
+    if (u.includes('/api/products?')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          success: true,
+          pagination: { pageNumber: 1, pageSize: 8, totalRecords: 1, totalPages: 1 },
+          data: [
+            {
+              productId: 1,
+              productName: 'Traditional Gold Necklace',
+              itemCode: 'WNE001',
+              metalType: 'Gold',
+              description: 'Traditional gold necklace',
+              genderCategoryId: 1,
+              gender: 'Female',
+              category: 'Necklace',
+              primaryImage: '/uploads/1/WNE001.png',
+              images: [
+                { imageId: 17, imagePath: '/uploads/1/WNE001.png', isPrimary: true, displayOrder: 1 },
+                { imageId: 44, imagePath: '/uploads/1/WNE001_2.png', isPrimary: false, displayOrder: 2 },
+              ],
+            },
+          ],
+        }),
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  // 1) Homepage card click -> Full Image List modal
+  const { unmount } = render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Image$/i }));
+  const modal = screen.getByRole('dialog', { name: /Product images for Traditional Gold Necklace/i });
+  expect(within(modal).getByText(/Total Images: 2/i)).toBeInTheDocument();
+  expect(within(modal).getByText('WNE001.png')).toBeInTheDocument();
+  expect(within(modal).getByText('WNE001_2.png')).toBeInTheDocument();
+  fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+  unmount();
+
+  // 2) CatalogAdmin card open -> Inline Full Image List
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  await waitFor(() => {
+    expect(
+      screen.getByRole('button', { name: /Open full image list for Traditional Gold Necklace/i })
+    ).toBeInTheDocument();
+  });
+  fireEvent.click(
+    screen.getByRole('button', { name: /Open full image list for Traditional Gold Necklace/i })
+  );
+  await waitFor(() => {
+    expect(screen.getByText(/Total Images: 2/i)).toBeInTheDocument();
+  });
+  expect(screen.getByText('WNE001.png')).toBeInTheDocument();
+  expect(screen.getByText('WNE001_2.png')).toBeInTheDocument();
+});
+
+test('renders text-free editorial opening showcase on homepage and transitions smoothly to Signature Jewellery Collection', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  const hero = screen.getByLabelText('DIKSHI Editorial Opening Showcase');
+  expect(hero).toBeInTheDocument();
+  expect(within(hero).queryByText(/CUT TO BE SEEN/i)).not.toBeInTheDocument();
+  expect(within(hero).queryByText(/SET IN GOLD/i)).not.toBeInTheDocument();
+  expect(within(hero).queryByText('MADE TO WEAR.')).not.toBeInTheDocument();
+  expect(within(hero).queryByText(/FROM STONE TO SIGNATURE/i)).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('tablist', { name: 'Showcase steps' })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('navigation', { name: 'Showcase breadcrumb' })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: /Replay/i })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: 'Next showcase slide' })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: /Explore Collection/i })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: 'Open Live Mirror' })).not.toBeInTheDocument();
+
+  // Switching via header Women's navigation dismisses showcase curtain immediately to Signature Jewellery Collection
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+  expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
+  expect(document.getElementById('collection-catalogue').style.opacity).toBe('');
+  expect(screen.getByText(/Signature Jewellery/i)).toBeInTheDocument();
+  if ('scrollRestoration' in window.history) {
+    expect(window.history.scrollRestoration).toBe('manual');
+  }
+});
+
+test('never shows Gents Bracelet under Women\'s collection even if mapped in backend gender-categories, while keeping it in Men\'s', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    if (String(url).endsWith('/api/gender-categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          {
+            genderCategoryId: 1,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 9,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 5,
+            categoryName: 'Bracelet',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 18,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 13,
+            categoryName: 'Gents Bracelet',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 14,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 11,
+            categoryName: 'Gents Chain',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 17,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 13,
+            categoryName: 'Gents Bracelet',
+            isActive: true,
+          },
+        ],
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+
+  expect(screen.getByRole('button', { name: 'Bracelet' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Gents Bracelet' })).not.toBeInTheDocument();
+
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Men's" }));
+  expect(screen.getByRole('button', { name: 'Gents Bracelet' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Gents Chain' })).toBeInTheDocument();
+});
+
+test('excludes Bangles from Catalog Admin filter dropdown and Homepage even if returned by API', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    const u = String(url);
+    if (u.endsWith('/api/categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          { categoryId: 1, categoryName: 'Necklace', isActive: true },
+          { categoryId: 5, categoryName: 'Bracelet', isActive: true },
+          { categoryId: 9, categoryName: 'Bangles', isActive: true },
+        ],
+      });
+    }
+    if (u.endsWith('/api/gender-categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          {
+            genderCategoryId: 1,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 9,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 5,
+            categoryName: 'Bracelet',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 19,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 9,
+            categoryName: 'Bangles',
+            isActive: true,
+          },
+        ],
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  const catFilter = await screen.findByLabelText('Filter by Category');
+  await waitFor(() => {
+    expect(within(catFilter).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
+  });
+  expect(within(catFilter).getByRole('option', { name: 'Bracelet' })).toBeInTheDocument();
+  expect(within(catFilter).queryByRole('option', { name: /Bangles/i })).not.toBeInTheDocument();
+});
+
+test('Gender-Category Mappings hides inactive, excluded, and cross-gender mappings and filters Mapping Category dropdown', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    const u = String(url);
+    if (u.endsWith('/api/categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          { categoryId: 1, categoryName: 'Necklace', isActive: true },
+          { categoryId: 9, categoryName: 'Bangles', isActive: true },
+          { categoryId: 11, categoryName: 'Gents Chain', isActive: true },
+          { categoryId: 13, categoryName: 'Gents Bracelet', isActive: true },
+        ],
+      });
+    }
+    if (u.endsWith('/api/gender-categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          {
+            genderCategoryId: 1,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 5,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: false,
+          },
+          {
+            genderCategoryId: 14,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 11,
+            categoryName: 'Gents Chain',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 18,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 13,
+            categoryName: 'Gents Bracelet',
+            isActive: false,
+          },
+          {
+            genderCategoryId: 19,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 9,
+            categoryName: 'Bangles',
+            isActive: true,
+          },
+        ],
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  const mappingsTab = await screen.findByRole('button', { name: 'Gender-Category Mappings' });
+  fireEvent.click(mappingsTab);
+
+  await waitFor(() => {
+    expect(screen.getByText('Female → Necklace')).toBeInTheDocument();
+  });
+  expect(screen.getByText('Male → Gents Chain')).toBeInTheDocument();
+  expect(screen.queryByText('Male → Necklace')).not.toBeInTheDocument();
+  expect(screen.queryByText('Female → Gents Bracelet')).not.toBeInTheDocument();
+  expect(screen.queryByText('Female → Bangles')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Inactive/i)).not.toBeInTheDocument();
+
+  const genderSelect = screen.getByLabelText('Mapping Gender');
+  const categorySelect = screen.getByLabelText('Mapping Category');
+  fireEvent.change(genderSelect, { target: { value: '2' } });
+  expect(within(categorySelect).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: 'Gents Bracelet' })).not.toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: 'Bangles' })).not.toBeInTheDocument();
+});
+
+test('CatalogAdmin exits edit mode when deleting the edited product and handles ProblemDetails 404 without raw JSON', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options = {}) => {
+    const u = String(url);
+    const method = (options.method || 'GET').toUpperCase();
+    if (u.endsWith('/api/products/1/images') && method === 'GET') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [],
+      });
+    }
+    if (u.endsWith('/api/products/1') && method === 'PUT') {
+      return Promise.resolve({
+        ok: false,
+        status: 404,
+        headers: { get: () => 'application/problem+json; charset=utf-8' },
+        json: async () => ({
+          type: 'https://tools.ietf.org/html/rfc9110#section-15.5.5',
+          title: 'Not Found',
+          status: 404,
+          traceId: '00-fe51269a51337fd3ff3bc946beab72a1-149df7acb9f85ccb-00',
+        }),
+        text: async () =>
+          '{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.5","title":"Not Found","status":404}',
+      });
+    }
+    if (u.endsWith('/api/products/1') && method === 'DELETE') {
+      return Promise.resolve({ ok: true, status: 204, headers: { get: () => '' } });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  const editButtons = await screen.findAllByRole('button', { name: 'Edit' });
+  fireEvent.click(editButtons[0]);
+
+  expect(screen.getByRole('button', { name: 'Update Product' })).toBeInTheDocument();
+
+  // Clicking Update when backend returns application/problem+json 404 recovers cleanly with no raw JSON
+  fireEvent.click(screen.getByRole('button', { name: 'Update Product' }));
+  await waitFor(() => {
+    const notice = screen.getByRole('status');
+    expect(notice).toHaveTextContent(
+      /no longer active or could not be found\. Switched to Add New Product/i
+    );
+  });
+  expect(screen.queryByText(/tools\.ietf\.org/i)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Create Product' })).toBeInTheDocument();
+
+  // Verify api.js extracts title ('Not Found') instead of dumping raw ProblemDetails JSON
+  await expect(productsApi.update(1, {})).rejects.toThrow('Not Found');
+
+  // Editing and then deleting the same product also resets the form out of Edit mode
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]);
+  expect(screen.getByRole('button', { name: 'Update Product' })).toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.getByText(/Existing Product Images \(0\)/i)).toBeInTheDocument();
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Delete' }))[0]);
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Create Product' })).toBeInTheDocument();
+  });
+});
+
+test('detectStudFrontBounds extracts only front jewel portion from side-view stud images', () => {
+  // 1) Open horizontal pin stem + gold barrel on left, sparkling diamond face on right (DGS001 profile)
+  const dgsCols = new Array(100).fill(0);
+  const dgsWhite = new Array(100).fill(0);
+  for (let x = 0; x < 30; x++) {
+    dgsCols[x] = 10; // thin pin stem
+    dgsWhite[x] = 0;
+  }
+  for (let x = 30; x < 50; x++) {
+    dgsCols[x] = 56; // gold cylinder wall
+    dgsWhite[x] = 0.01;
+  }
+  for (let x = 50; x < 100; x++) {
+    dgsCols[x] = 66; // diamond front face
+    dgsWhite[x] = 0.68;
+  }
+  const dgsBounds = earringImageService.detectStudFrontBounds(dgsCols, 100, 66, {
+    colWhiteRatios: dgsWhite,
+  });
+  expect(dgsBounds.hasSideProfile).toBe(true);
+  expect(dgsBounds.frontSide).toBe('right');
+  expect(dgsBounds.cutStartX).toBeGreaterThanOrEqual(45);
+  expect(dgsBounds.cutEndX).toBe(99);
+
+  // 2) Front head + pin stem + back clutch/screw
+  const backCols = [
+    ...new Array(30).fill(58),
+    ...new Array(40).fill(10),
+    ...new Array(20).fill(36),
+  ];
+  const backBounds = earringImageService.detectStudFrontBounds(backCols, backCols.length, 60, {
+    leftDetailScore: 0.7,
+    rightDetailScore: 0.1,
+  });
+  expect(backBounds.hasSideProfile).toBe(true);
+  expect(backBounds.frontSide).toBe('left');
+  expect(backBounds.cutStartX).toBe(0);
+  expect(backBounds.cutEndX).toBeLessThanOrEqual(32);
+
+  // 3) Symmetric front-facing stud (GGS001/RGS001) stays full
+  const frontCols = new Array(50).fill(52);
+  const frontBounds = earringImageService.detectStudFrontBounds(frontCols, 50, 56);
+  expect(frontBounds.hasSideProfile).toBe(false);
+  expect(frontBounds.frontSide).toBe('full');
+});
+
+test('Gents Stud shows single ear only: default left ear when front-facing, switching side when turned', () => {
+  const face = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.45, z: 0 }));
+  face[10] = { x: 0.5, y: 0.2 };
+  face[152] = { x: 0.5, y: 0.68 };
+  face[33] = { x: 0.4, y: 0.35 };
+  face[263] = { x: 0.6, y: 0.35 };
+  face[234] = { x: 0.32, y: 0.42 };
+  face[454] = { x: 0.68, y: 0.42 };
+  face[177] = { x: 0.34, y: 0.49 };
+  face[401] = { x: 0.66, y: 0.49 };
+  face[1] = { x: 0.5, y: 0.45 };
+
+  // Front-facing in mirrored webcam: shows ONLY default left ear (454 = ear-right on screen-left)
+  const frontMirrored = computeFaceAnchors(face, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Gents Stud',
+    audience: 'Male',
+  });
+  expect(frontMirrored.anchors[0].opacity).toBe(0);
+  expect(frontMirrored.anchors[1].opacity).toBe(1);
+  expect(frontMirrored.anchors[1].x).toBeLessThan(50);
+
+  // Turned to show right ear (nose toward 454 so 234 is exposed)
+  const turnedRight = face.map((pt) => ({ ...pt }));
+  turnedRight[234] = { x: 0.38, y: 0.42 };
+  turnedRight[454] = { x: 0.62, y: 0.42 };
+  turnedRight[1] = { x: 0.60, y: 0.45 };
+  const rightSideRes = computeFaceAnchors(turnedRight, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Gents Stud',
+  });
+  expect(rightSideRes.anchors[0].opacity).toBe(1);
+  expect(rightSideRes.anchors[1].opacity).toBe(0);
+
+  // Turned to show left ear (nose toward 234 so 454 is exposed)
+  const turnedLeft = face.map((pt) => ({ ...pt }));
+  turnedLeft[234] = { x: 0.38, y: 0.42 };
+  turnedLeft[454] = { x: 0.62, y: 0.42 };
+  turnedLeft[1] = { x: 0.40, y: 0.45 };
+  const leftSideRes = computeFaceAnchors(turnedLeft, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Gents Stud',
+  });
+  expect(leftSideRes.anchors[0].opacity).toBe(0);
+  expect(leftSideRes.anchors[1].opacity).toBe(1);
+
+  // Women's Earrings still show both ears when front-facing
+  const womensFront = computeFaceAnchors(face, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Earrings',
+    audience: 'Female',
+  });
+  expect(womensFront.anchors[0].opacity).toBe(1);
+  expect(womensFront.anchors[1].opacity).toBe(1);
+});
+
+test('necklace anchor scales cleanly across close-up and full-torso frames to cover full neck width', () => {
+  const closeFace = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.25, z: 0 }));
+  closeFace[10] = { x: 0.5, y: 0.02 };
+  closeFace[152] = { x: 0.5, y: 0.42 };
+  closeFace[33] = { x: 0.37, y: 0.14 };
+  closeFace[263] = { x: 0.63, y: 0.14 };
+  closeFace[234] = { x: 0.30, y: 0.24 };
+  closeFace[454] = { x: 0.70, y: 0.24 }; // 40% face width in close-up webcam
+  closeFace[1] = { x: 0.5, y: 0.26 };
+
+  const faceOnlyNecklace = computeFaceAnchors(closeFace, 'necklace', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: true,
+    category: 'Necklace',
+  });
+  expect(faceOnlyNecklace.anchors[0].scale).toBeGreaterThan(1.8);
+  expect(faceOnlyNecklace.anchors[0].neckWidthPct).toBeGreaterThanOrEqual(35);
+  expect(faceOnlyNecklace.anchors[0].neckWidthPct).toBeLessThanOrEqual(46);
+
+  const closePose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.75, visibility: 0.95, presence: 0.95 }));
+  closePose[11] = { x: 0.12, y: 0.72, visibility: 0.95, presence: 0.95 };
+  closePose[12] = { x: 0.88, y: 0.72, visibility: 0.95, presence: 0.95 };
+  const bodyNecklace = computeNecklaceBodyAnchor(closePose, {
+    faceLandmarks: closeFace,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: true,
+    category: 'Necklace',
+  });
+  expect(bodyNecklace.anchors[0].scale).toBeGreaterThan(1.8);
+  expect(bodyNecklace.anchors[0].neckWidthPct).toBeGreaterThanOrEqual(35);
+  expect(bodyNecklace.anchors[0].neckWidthPct).toBeLessThanOrEqual(46);
+});
+
+test('generates metal-matched back view textures for Ring and Gents Rings across Gold, Silver, Rose Gold, and Diamond', () => {
+  expect(getRingMetalBackPalette('Gold').key).toBe('gold');
+  expect(getRingMetalBackPalette('Silver').key).toBe('silver');
+  expect(getRingMetalBackPalette('Rose Gold').key).toBe('rose-gold');
+  expect(getRingMetalBackPalette('Diamond').key).toBe('diamond');
+
+  const ladiesGoldBack = generateRingBackViewTexture({
+    category: 'Ring',
+    metalType: 'Gold',
+    gender: 'Female',
+  });
+  const gentsGoldBack = generateRingBackViewTexture({
+    category: 'Gents Rings',
+    metalType: 'Gold',
+    gender: 'Male',
+  });
+  const silverBack = generateRingBackViewTexture({
+    category: 'Ring',
+    metalType: 'Silver',
+  });
+  const roseBack = generateRingBackViewTexture({
+    category: 'Gents Rings',
+    metalType: 'Rose Gold',
+  });
+  const diamondBack = generateRingBackViewTexture({
+    category: 'Gents Rings',
+    metalType: 'Diamond',
+  });
+
+  expect(ladiesGoldBack.metalKey).toBe('gold');
+  expect(ladiesGoldBack.isGentsRing).toBe(false);
+  expect(gentsGoldBack.isGentsRing).toBe(true);
+  // Gents ring back bands are wider/taller along the finger than ladies rings
+  expect(gentsGoldBack.height).toBeGreaterThan(ladiesGoldBack.height);
+  expect(silverBack.metalKey).toBe('silver');
+  expect(roseBack.metalKey).toBe('rose-gold');
+  expect(diamondBack.metalKey).toBe('diamond');
+  expect(silverBack.aspect).toBeCloseTo(256 / 84, 2);
+  expect(diamondBack.aspect).toBeCloseTo(256 / 108, 2);
+});
+
+test('hasFullHeightBandRim enables rim caps on flat bands and suppresses them on raised gemstone rings', () => {
+  const makeFakeCanvas = (w, h, isOpaqueAt) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (isOpaqueAt(x, y)) {
+          data[(y * w + x) * 4 + 3] = 255;
+        }
+      }
+    }
+    return {
+      width: w,
+      height: h,
+      getContext: () => ({
+        getImageData: () => ({ data }),
+      }),
+    };
+  };
+
+  // Flat uniform horizontal band (like GRM001): fills top and bottom edges across shanks
+  const flatBandCanvas = makeFakeCanvas(200, 80, (_x, y) => y >= 3 && y <= 76);
+  expect(hasFullHeightBandRim(flatBandCanvas)).toBe(true);
+
+  // Raised center-stone ring (like GRD001): tall center halo, slimmer side shanks
+  const raisedGemCanvas = makeFakeCanvas(200, 100, (x, y) => {
+    const inCenterHalo = x >= 72 && x <= 128 && y >= 2 && y <= 97;
+    const inSlimShank = y >= 28 && y <= 72;
+    return inCenterHalo || inSlimShank;
+  });
+  expect(hasFullHeightBandRim(raisedGemCanvas)).toBe(false);
+
+  const flatSpan = measureBandShoulderSpan(flatBandCanvas);
+  expect(flatSpan.heightFrac).toBeGreaterThan(0.85);
+  expect(Math.abs(flatSpan.yOffset)).toBeLessThan(0.05);
+
+  const raisedSpan = measureBandShoulderSpan(raisedGemCanvas);
+  expect(raisedSpan.heightFrac).toBeLessThan(0.5);
+  expect(raisedSpan.heightFrac).toBeGreaterThan(0.4);
+});
+
+test('stripRingInnerArchWall removes angled interior back-wall arch while keeping flat bands and raised gemstone rings', () => {
+  const buildCanvas = (w, h, paintFn) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const px = paintFn(x, y);
+        if (px) {
+          const off = (y * w + x) * 4;
+          data[off] = px[0];
+          data[off + 1] = px[1];
+          data[off + 2] = px[2];
+          data[off + 3] = 255;
+        }
+      }
+    }
+    const c = {
+      width: w,
+      height: h,
+      _data: data,
+      getContext: () => ({
+        getImageData: () => ({ data }),
+      }),
+    };
+    return c;
+  };
+
+  const origCreate = document.createElement.bind(document);
+  const spy = jest.spyOn(document, 'createElement').mockImplementation((tag) => {
+    if (tag === 'canvas') {
+      const fakeOut = {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          drawImage: () => {},
+        }),
+      };
+      return fakeOut;
+    }
+    return origCreate(tag);
+  });
+
+  // Angled band (like RGR001): dome arch on top, dark groove at y=26, bright front bevel at y=30
+  const angledBand = buildCanvas(200, 120, (x, y) => {
+    const relX = (x - 100) / 90;
+    if (Math.abs(relX) > 1) return null;
+    const archTop = Math.round(4 + 14 * relX * relX);
+    const bot = Math.round(115 - 18 * relX * relX);
+    if (y < archTop || y > bot) return null;
+    if (y < 24) return [165, 115, 85];
+    if (y <= 26) return [85, 50, 35];
+    if (y <= 32) return [245, 225, 200];
+    return [195, 145, 115];
+  });
+  const cropped = stripRingInnerArchWall(angledBand);
+  expect(cropped.height).toBeLessThan(100);
+  expect(cropped.height).toBeGreaterThan(80);
+
+  // Eye-level flat band (like GRM001): minimal shoulder dome -> untouched
+  const flatEyeLevel = buildCanvas(200, 80, (x, y) => {
+    const relX = (x - 100) / 90;
+    if (Math.abs(relX) > 1) return null;
+    const top = Math.round(2 + 2 * relX * relX);
+    const bot = Math.round(76 - 10 * relX * relX);
+    if (y < top || y > bot) return null;
+    return [175, 135, 65];
+  });
+  expect(stripRingInnerArchWall(flatEyeLevel)).toBe(flatEyeLevel);
+
+  // Raised gemstone ring (like GRD001): slim outer shanks -> untouched
+  const raisedGem = buildCanvas(200, 100, (x, y) => {
+    if (x >= 72 && x <= 128 && y >= 2 && y <= 97) return [60, 80, 220];
+    if (x >= 10 && x <= 190 && y >= 32 && y <= 68) return [210, 210, 210];
+    return null;
+  });
+  expect(stripRingInnerArchWall(raisedGem)).toBe(raisedGem);
+
+  spy.mockRestore();
+});
+
+test('stabilizes necklace anchors against shoulder micro-jitter and noisy pose depth wobble', () => {
+  const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.95, presence: 0.95 }));
+  pose[11] = { x: 0.25, y: 0.65, z: -0.25, visibility: 0.95, presence: 0.95 };
+  pose[12] = { x: 0.75, y: 0.658, z: 0.25, visibility: 0.95, presence: 0.95 };
+
+  const body = computeNecklaceBodyAnchor(pose, {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Necklace',
+  });
+  expect(body).toBeTruthy();
+  expect(body.anchors[0].rotateY).toBe(0);
+  expect(body.anchors[0].rotation).toBe(0);
+
+  const prev = [
+    {
+      key: 'necklace',
+      x: 50,
+      y: 65,
+      scale: 1.0,
+      rotation: 0,
+      baseRotation: 0,
+      rotateX: 6,
+      rotateY: 0,
+    },
+  ];
+  const jittered = [
+    {
+      key: 'necklace',
+      x: 50.32,
+      y: 65.28,
+      scale: 1.02,
+      rotation: 1.4,
+      rotateX: 6,
+      rotateY: 0,
+    },
+  ];
+  const locked = smoothAnchors(prev, jittered);
+  expect(locked[0].x).toBe(50);
+  expect(locked[0].y).toBe(65);
+  expect(locked[0].scale).toBe(1.0);
+  expect(locked[0].rotation).toBe(0);
+});
+
+test('levelBraceletArcStrip orients vertical bracelets horizontally and preserves full center motif height', () => {
+  const buildCanvas = (w, h, isOpaque) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (isOpaque(x, y)) {
+          const off = (y * w + x) * 4;
+          data[off] = 210;
+          data[off + 1] = 175;
+          data[off + 2] = 135;
+          data[off + 3] = 255;
+        }
+      }
+    }
+    return {
+      width: w,
+      height: h,
+      getContext: () => ({
+        getImageData: () => ({ data }),
+      }),
+    };
+  };
+
+  const origCreate = document.createElement.bind(document);
+  const spy = jest.spyOn(document, 'createElement').mockImplementation((tag) => {
+    if (tag === 'canvas') {
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          translate: () => {},
+          rotate: () => {},
+          drawImage: () => {},
+          imageSmoothingEnabled: true,
+          imageSmoothingQuality: 'high',
+          getImageData: (_x, _y, cw, ch) => {
+            // Return rotated landscape data matching rotated dimensions
+            const rotW = cw;
+            const rotH = ch;
+            const data = new Uint8ClampedArray(rotW * rotH * 4);
+            for (let y = 0; y < rotH; y++) {
+              for (let x = 0; x < rotW; x++) {
+                const inBand = y >= 22 && y <= 38;
+                const inMotif = x >= 60 && x <= 140 && y >= 5 && y <= 55;
+                if (inBand || inMotif) {
+                  const off = (y * rotW + x) * 4;
+                  data[off] = 220;
+                  data[off + 1] = 180;
+                  data[off + 2] = 140;
+                  data[off + 3] = 255;
+                }
+              }
+            }
+            return { data };
+          },
+        }),
+      };
+    }
+    return origCreate(tag);
+  });
+
+  // Portrait diamond leaf bracelet (60x200) -> oriented horizontal (200x~55), center motif not sliced
+  const verticalBracelet = buildCanvas(60, 200, (x, y) => x >= 22 && x <= 38 && y >= 4 && y <= 195);
+  const leveled = levelBraceletArcStrip(verticalBracelet);
+  expect(leveled).toBeTruthy();
+  expect(leveled.width).toBeGreaterThan(150);
+  // Center motif is 51px tall; old refSpan*1.04 would have sliced it down to ~18px
+  expect(leveled.height).toBeGreaterThanOrEqual(52);
+
+  spy.mockRestore();
+});
+
+test('TryOnStudio falls back across camera constraints, plays video, and offers Retry Camera when blocked', async () => {
+  const stopTrack = jest.fn();
+  const fakeStream = { getTracks: () => [{ stop: stopTrack }] };
+  const playMock = jest.fn().mockResolvedValue(undefined);
+  const protoPlay = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(playMock);
+
+  let attempt = 0;
+  const getUserMediaMock = jest.fn().mockImplementation(async (constraints) => {
+    attempt++;
+    if (attempt < 3) {
+      const err = new Error('Overconstrained');
+      err.name = 'OverconstrainedError';
+      throw err;
+    }
+    expect(constraints).toEqual({ video: true });
+    return fakeStream;
+  });
+
+  const origMediaDevices = navigator.mediaDevices;
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: getUserMediaMock },
+  });
+
+  render(
+    <TryOnStudio
+      mode="camera"
+      pieces={[]}
+      audienceOptions={[{ id: 'all', label: 'All' }]}
+      subcategoriesByAudience={{ all: ['All'] }}
+      metalOptions={['All']}
+      selectedAudience="all"
+      selectedSubcategory="All"
+      selectedMetal="All"
+      selectedPiece={null}
+      onSelectAudience={jest.fn()}
+      onSelectSubcategory={jest.fn()}
+      onSelectMetal={jest.fn()}
+      onResetFilters={jest.fn()}
+      onSelectPiece={jest.fn()}
+      onRequestUpload={jest.fn()}
+      onClose={jest.fn()}
+    />
+  );
+
+  await waitFor(() => {
+    expect(getUserMediaMock).toHaveBeenCalledTimes(3);
+  });
+
+  const videoEl = document.querySelector('video');
+  expect(videoEl).toBeTruthy();
+  expect(playMock).toHaveBeenCalled();
+  Object.defineProperty(videoEl, 'videoWidth', { configurable: true, value: 1280 });
+  Object.defineProperty(videoEl, 'videoHeight', { configurable: true, value: 720 });
+  fireEvent(videoEl, new Event('loadeddata'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /Capture Snapshot/i })).toBeInTheDocument();
+  });
+
+  protoPlay.mockRestore();
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: origMediaDevices,
+  });
+});
+
+test('App mounts corner ParticleRays canvas overlay safely on white page background', async () => {
+  render(<App />);
+  const cornerRays = screen.getByTestId('corner-particle-rays');
+  expect(cornerRays).toBeInTheDocument();
+  expect(cornerRays.className).toContain('pointer-events-none');
+  expect(cornerRays.querySelector('canvas')).toBeTruthy();
+  expect(screen.getByLabelText('DIKSHI Editorial Opening Showcase').className).toContain('bg-transparent');
+  expect(screen.getByTestId('filter-panel-jewels-blend')).toBeInTheDocument();
+});
+
+test('Gents chain supports left/right head turn jaw occlusion and darker per-metal filter shades', async () => {
+  const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.65, visibility: 0.95, presence: 0.95 }));
+  pose[11] = { x: 0.25, y: 0.68, visibility: 0.95, presence: 0.95 };
+  pose[12] = { x: 0.75, y: 0.68, visibility: 0.95, presence: 0.95 };
+
+  const makeTurnedFace = (noseX) => {
+    const lm = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.42 }));
+    lm[10] = { x: 0.5, y: 0.16 };
+    lm[152] = { x: 0.5, y: 0.58 };
+    lm[234] = { x: 0.34, y: 0.38 };
+    lm[454] = { x: 0.66, y: 0.38 };
+    lm[1] = { x: noseX, y: 0.42 };
+    return lm;
+  };
+
+  const turnRight = computeNecklaceBodyAnchor(pose, {
+    faceLandmarks: makeTurnedFace(0.61),
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    category: 'Gents Chain',
+  });
+  const turnLeft = computeNecklaceBodyAnchor(pose, {
+    faceLandmarks: makeTurnedFace(0.39),
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    category: 'Gents Chain',
+  });
+
+  expect(turnRight.anchors[0].yawOffset).toBeGreaterThan(0.2);
+  expect(turnRight.anchors[0].rotateY).toBeGreaterThan(8);
+  expect(turnRight.anchors[0].faceJawContour.length).toBeGreaterThanOrEqual(12);
+  expect(turnLeft.anchors[0].yawOffset).toBeLessThan(-0.2);
+  expect(turnLeft.anchors[0].rotateY).toBeLessThan(-8);
+
+  const drapeSpy = jest
+    .spyOn(necklaceDrapeService, 'drapeNecklaceImage')
+    .mockResolvedValue({
+      url: 'data:image/png;base64,CHAIN',
+      width: 380,
+      height: 285,
+      aspect: 380 / 285,
+      innerOpeningRatio: 0.86,
+      collarYRatio: 0.24,
+      isClosedChain: true,
+    });
+
+  try {
+    for (const [metal, expectedToken] of [
+      ['Gold', 'sepia(0.14)'],
+      ['Rose Gold', 'saturate(1.42)'],
+      ['Silver', 'contrast(1.36)'],
+      ['Diamond', 'contrast(1.38)'],
+    ]) {
+      const { unmount } = render(
+        <JewelleryVisual
+          piece={{
+            id: 99,
+            name: `${metal} Chain`,
+            category: 'Gents Chain',
+            audience: 'mens',
+            metal,
+            primaryImageUrl: 'http://localhost:5143/uploads/chain.png',
+          }}
+          drapeNecklace
+        />
+      );
+      // Synchronous Frame 1 must NEVER flash raw un-unwrapped product image on the neck
+      expect(screen.queryByRole('img')).toBeNull();
+      await waitFor(() => {
+        const img = screen.getByAltText(`${metal} Chain`);
+        expect(img.style.filter).toContain(expectedToken);
+      });
+      unmount();
+    }
+  } finally {
+    drapeSpy.mockRestore();
+  }
+});
+
+test('Collection cards wrap with ReflectiveCard 3D tilt shell and preserve button actions', async () => {
+  mockBackendFetch();
+  render(<App />);
+  const cards = await screen.findAllByRole('article');
+  expect(cards.length).toBeGreaterThan(0);
+
+  const firstCard = cards[0];
+  expect(firstCard.querySelector('canvas')).toBeTruthy();
+  expect(firstCard.style.perspective).toBe('900px');
+
+  firstCard.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 300,
+    height: 400,
+    right: 300,
+    bottom: 400,
+  });
+
+  fireEvent.pointerMove(firstCard, {
+    clientX: 240,
+    clientY: 80,
+    pointerType: 'mouse',
+  });
+
+  const allImagesBtn = firstCard.querySelector('button[aria-label^="View all images for"]')
+    || [...firstCard.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Image');
+  const tryOnBtn = [...firstCard.querySelectorAll('button')].find((b) => b.textContent.includes('Try On'));
+  expect(allImagesBtn).toBeTruthy();
+  expect(tryOnBtn).toBeTruthy();
+});
+
+test('AnimatedContent enables scroll-based vertical reveal across collection header and cards while preserving scrolling', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  expect(screen.getByTestId('opening-showcase-curtain')).toBeInTheDocument();
+  const catalogue = document.getElementById('collection-catalogue');
+  expect(catalogue).toBeInTheDocument();
+  expect(screen.getByTestId('opening-showcase-curtain').style.position).toBe('fixed');
+  expect(catalogue.style.opacity).toBe('0');
+
+  const heading = await screen.findByRole('heading', { name: /Signature Jewellery Collection/i });
+  expect(heading).toBeInTheDocument();
+  expect(heading.closest('div[style], div')).not.toHaveClass('invisible');
+
+  const cards = await screen.findAllByRole('article');
+  expect(cards.length).toBeGreaterThan(0);
+  expect(cards[0].parentElement?.style?.visibility).toBe('visible');
+
+  // Under All Collections, pieces badge is hidden; under Women's / Men's, it is shown
+  expect(screen.queryByText(/\b\d+\s+Pieces?\b/i)).not.toBeInTheDocument();
+  fireEvent.click(within(catalogue).getByRole('button', { name: "Women's" }));
+  await waitFor(() => {
+    expect(screen.getByText(/2\s+Pieces/i)).toBeInTheDocument();
+  });
+  fireEvent.click(within(catalogue).getByRole('button', { name: "Men's" }));
+  await waitFor(() => {
+    expect(screen.getByText(/1\s+Piece/i)).toBeInTheDocument();
+  });
+
+  // Navigating to Catalog and back to DIKSHI collection skips opening showcase (plays once per page load/refresh)
+  const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(primaryNav).getByRole('button', { name: 'Catalog' }));
+  expect(screen.getByText(/Catalog & Asset Manager/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /DIKSHI/i }));
+  expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
+});

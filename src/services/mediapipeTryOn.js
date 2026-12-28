@@ -1,0 +1,2368 @@
+const MEDIAPIPE_BASE = `${process.env.PUBLIC_URL || ''}/mediapipe`;
+const WASM_LOCAL_PATH = `${MEDIAPIPE_BASE}/wasm`;
+const VISION_BUNDLE_URL = `${MEDIAPIPE_BASE}/vision_bundle.mjs`;
+const FACE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const HAND_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const POSE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+export const FINGER_OPTIONS = [
+  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.42, adjRatio: 0.81 },
+  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.42, adjRatio: 0.83 },
+  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.43, adjRatio: 0.85 },
+  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.39, adjRatio: 0.71 },
+  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.54, adjRatio: 0.46 },
+];
+
+let visionModulePromise = null;
+let filesetPromise = null;
+let faceLandmarkerPromise = null;
+let handLandmarkerPromise = null;
+let poseLandmarkerPromise = null;
+let currentFaceMode = null;
+let currentHandMode = null;
+let currentPoseMode = null;
+let sampleCanvas = null;
+let sampleCtx = null;
+const hairlineSampleCache = new WeakMap();
+
+async function getVisionModule() {
+  if (!visionModulePromise) {
+    visionModulePromise = import(/* webpackIgnore: true */ VISION_BUNDLE_URL);
+  }
+  return visionModulePromise;
+}
+
+async function getFilesetResolver() {
+  if (!filesetPromise) {
+    const { FilesetResolver } = await getVisionModule();
+    filesetPromise = FilesetResolver.forVisionTasks(WASM_LOCAL_PATH);
+  }
+  return filesetPromise;
+}
+
+export async function getFaceLandmarker(runningMode = 'VIDEO') {
+  if (!faceLandmarkerPromise) {
+    const { FaceLandmarker } = await getVisionModule();
+    const vision = await getFilesetResolver();
+    currentFaceMode = runningMode;
+    faceLandmarkerPromise = FaceLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: FACE_MODEL_URL,
+        delegate: 'GPU',
+      },
+      runningMode,
+      numFaces: 2,
+      minFaceDetectionConfidence: 0.28,
+      minFacePresenceConfidence: 0.28,
+      minTrackingConfidence: 0.28,
+    }).catch(() =>
+      FaceLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: FACE_MODEL_URL,
+        },
+        runningMode,
+        numFaces: 2,
+      })
+    );
+  }
+
+  const instance = await faceLandmarkerPromise;
+  if (currentFaceMode !== runningMode) {
+    await instance.setOptions({ runningMode });
+    currentFaceMode = runningMode;
+  }
+  return instance;
+}
+
+/**
+ * Picks the largest foreground face when multiple faces appear in the frame
+ * so someone sitting in the background never steals earring/necklace tracking.
+ */
+export function selectPrimaryFaceLandmarks(faceLandmarksList) {
+  if (!Array.isArray(faceLandmarksList) || faceLandmarksList.length === 0) {
+    return null;
+  }
+  if (faceLandmarksList.length === 1) {
+    return faceLandmarksList[0];
+  }
+  let best = faceLandmarksList[0];
+  let bestScore = -1;
+  for (const lm of faceLandmarksList) {
+    if (!lm || lm.length < 455) continue;
+    const spanX = Math.abs((lm[454]?.x ?? 0) - (lm[234]?.x ?? 0));
+    const spanY = Math.abs((lm[152]?.y ?? 0) - (lm[10]?.y ?? 0));
+    const score = spanX + spanY;
+    if (score > bestScore) {
+      bestScore = score;
+      best = lm;
+    }
+  }
+  return best;
+}
+
+export async function getHandLandmarker(runningMode = 'VIDEO') {
+  if (!handLandmarkerPromise) {
+    const { HandLandmarker } = await getVisionModule();
+    const vision = await getFilesetResolver();
+    currentHandMode = runningMode;
+    handLandmarkerPromise = HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: HAND_MODEL_URL,
+        delegate: 'GPU',
+      },
+      runningMode,
+      numHands: 1,
+      minHandDetectionConfidence: 0.45,
+      minHandPresenceConfidence: 0.45,
+      minTrackingConfidence: 0.45,
+    }).catch(() =>
+      HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: HAND_MODEL_URL,
+        },
+        runningMode,
+        numHands: 1,
+      })
+    );
+  }
+
+  const instance = await handLandmarkerPromise;
+  if (currentHandMode !== runningMode) {
+    await instance.setOptions({ runningMode });
+    currentHandMode = runningMode;
+  }
+  return instance;
+}
+
+export async function getPoseLandmarker(runningMode = 'VIDEO') {
+  if (!poseLandmarkerPromise) {
+    const { PoseLandmarker } = await getVisionModule();
+    const vision = await getFilesetResolver();
+    currentPoseMode = runningMode;
+    poseLandmarkerPromise = PoseLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: POSE_MODEL_URL,
+        delegate: 'GPU',
+      },
+      runningMode,
+      numPoses: 2,
+      minPoseDetectionConfidence: 0.35,
+      minPosePresenceConfidence: 0.35,
+      minTrackingConfidence: 0.35,
+    }).catch(() =>
+      PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: POSE_MODEL_URL,
+        },
+        runningMode,
+        numPoses: 2,
+      })
+    );
+  }
+
+  const instance = await poseLandmarkerPromise;
+  if (currentPoseMode !== runningMode) {
+    await instance.setOptions({ runningMode });
+    currentPoseMode = runningMode;
+  }
+  return instance;
+}
+
+export function isHandZone(zone) {
+  return zone === 'ring' || zone === 'bracelet';
+}
+
+export function isFaceZone(zone) {
+  return (
+    zone === 'necklace' ||
+    zone === 'earrings' ||
+    zone === 'nosepin' ||
+    zone === 'maang-tikka'
+  );
+}
+
+/**
+ * Maps MediaPipe normalized coordinates (0..1) through CSS object-cover framing
+ * into container pixel and percentage coordinates.
+ */
+function mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored) {
+  const normX = mirrored ? 1 - pt.x : pt.x;
+  const normY = pt.y;
+
+  if (!mediaW || !mediaH || !boxW || !boxH) {
+    return {
+      px: normX * 100,
+      py: normY * 100,
+      x: normX * 100,
+      y: normY * 100,
+      scaleFactor: 100,
+    };
+  }
+
+  const scale = Math.max(boxW / mediaW, boxH / mediaH);
+  const renderedW = mediaW * scale;
+  const renderedH = mediaH * scale;
+  const offsetX = (boxW - renderedW) / 2;
+  const offsetY = (boxH - renderedH) / 2;
+
+  const px = normX * renderedW + offsetX;
+  const py = normY * renderedH + offsetY;
+
+  return {
+    px,
+    py,
+    x: (px / boxW) * 100,
+    y: (py / boxH) * 100,
+    scaleFactor: renderedW,
+  };
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalize3(v) {
+  const len = Math.hypot(v.x, v.y, v.z) || 1;
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function cross3(a, b) {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+/**
+ * Samples a perpendicular cross-section across the target finger on the camera/photo
+ * frame to refine finger width (detecting both background edges and dark inter-finger
+ * creases across all skin tones) and estimate ambient lighting.
+ */
+export function sampleFingerWidthAndLight(
+  mediaEl,
+  centerPx,
+  centerPy,
+  perpPxX,
+  perpPxY,
+  estWidthPx,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!mediaEl || typeof document === 'undefined') return null;
+
+  const srcW = mediaW || mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+  const srcH = mediaH || mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+  if (!srcW || !srcH || !boxW || !boxH) return null;
+
+  try {
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!sampleCtx) return null;
+
+    const targetW = Math.min(360, srcW);
+    const targetH = Math.max(1, Math.round((srcH * targetW) / srcW));
+    if (sampleCanvas.width !== targetW || sampleCanvas.height !== targetH) {
+      sampleCanvas.width = targetW;
+      sampleCanvas.height = targetH;
+    }
+
+    sampleCtx.drawImage(mediaEl, 0, 0, targetW, targetH);
+    const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
+
+    // Inverse object-cover transform: container px -> sampleCanvas px
+    const coverScale = Math.max(boxW / srcW, boxH / srcH);
+    const renderedW = srcW * coverScale;
+    const renderedH = srcH * coverScale;
+    const offsetX = (boxW - renderedW) / 2;
+    const offsetY = (boxH - renderedH) / 2;
+
+    const toSamplePx = (cx, cy) => {
+      const normX = (cx - offsetX) / renderedW;
+      const normY = (cy - offsetY) / renderedH;
+      const rawNormX = mirrored ? 1 - normX : normX;
+      return {
+        x: clamp(Math.round(rawNormX * (targetW - 1)), 0, targetW - 1),
+        y: clamp(Math.round(normY * (targetH - 1)), 0, targetH - 1),
+      };
+    };
+
+    const readAtBoxPx = (bx, by) => {
+      const sp = toSamplePx(bx, by);
+      const idx = (sp.y * targetW + sp.x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      return {
+        r,
+        g,
+        b,
+        luma: 0.299 * r + 0.587 * g + 0.114 * b,
+      };
+    };
+
+    const centerPxRgb = readAtBoxPx(centerPx, centerPy);
+    const steps = 16;
+    const maxHalfPx = clamp(estWidthPx * 0.78, 8, boxW * 0.16);
+
+    const findHalfEdge = (dir) => {
+      let prevLuma = centerPxRgb.luma;
+      for (let s = 3; s <= steps; s++) {
+        const distPx = (s / steps) * maxHalfPx;
+        const sample = readAtBoxPx(
+          centerPx + perpPxX * dir * distPx,
+          centerPy + perpPxY * dir * distPx
+        );
+        const colorDiff = Math.hypot(
+          sample.r - centerPxRgb.r,
+          sample.g - centerPxRgb.g,
+          sample.b - centerPxRgb.b
+        );
+        const lumaDrop = centerPxRgb.luma - sample.luma;
+        // Detect external background edge or dark inter-finger crease while ignoring gentle skin shading
+        if (
+          colorDiff > 62 ||
+          (lumaDrop > centerPxRgb.luma * 0.40 && sample.luma < prevLuma - 7)
+        ) {
+          return distPx;
+        }
+        prevLuma = sample.luma;
+      }
+      return estWidthPx * 0.5;
+    };
+
+    const leftHalf = findHalfEdge(-1);
+    const rightHalf = findHalfEdge(1);
+    // Only symmetrically tighten when the darker side edge still reflects a plausible finger half-width
+    const symHalf = Math.min(leftHalf, rightHalf);
+    const maxHalf = Math.max(leftHalf, rightHalf);
+    const measuredWidthPx =
+      maxHalf > symHalf * 1.45 && symHalf >= estWidthPx * 0.44
+        ? symHalf * 2.05
+        : leftHalf + rightHalf;
+
+    const lumaNorm = centerPxRgb.luma / 255;
+    // Clamp lateral boundary shift so asymmetric backgrounds never yank center off the wrist/finger
+    const rawShift = (rightHalf - leftHalf) * 0.5;
+    return {
+      widthPx: clamp(measuredWidthPx, estWidthPx * 0.90, estWidthPx * 1.24),
+      leftHalf,
+      rightHalf,
+      centerShiftPx: clamp(rawShift, -estWidthPx * 0.14, estWidthPx * 0.14),
+      ambient: {
+        r: centerPxRgb.r / 255,
+        g: centerPxRgb.g / 255,
+        b: centerPxRgb.b / 255,
+        luminance: clamp(lumaNorm, 0.25, 1.0),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+const REF_STAGE_W = 845;
+
+/**
+ * Samples pixel brightness/color upward along the forehead midline from glabella (9)
+ * past canonical landmark 10 to detect the customer's actual hairline and hair/crown reach
+ * so Maang Tikka pendants stay off the eyebrows and chains flex onto the head for any face shape.
+ */
+export function sampleForeheadHairline(
+  mediaEl,
+  glabellaPt,
+  foreheadPt,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!mediaEl || !glabellaPt || !foreheadPt || typeof document === 'undefined') {
+    return null;
+  }
+  const srcW = mediaW || mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+  const srcH = mediaH || mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+  if (!srcW || !srcH || !boxW || !boxH) return null;
+
+  const isVideo = typeof mediaEl.videoWidth === 'number' && mediaEl.videoWidth > 0;
+  const srcKey = isVideo ? 'video' : (mediaEl.currentSrc || mediaEl.src || '');
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const browTo10Pre = Math.hypot(foreheadPt.px - glabellaPt.px, foreheadPt.py - glabellaPt.py);
+  const cached = hairlineSampleCache.get(mediaEl);
+  const faceChanged =
+    !cached ||
+    cached.srcKey !== srcKey ||
+    cached.boxW !== boxW ||
+    cached.boxH !== boxH ||
+    Math.abs(browTo10Pre - (cached.browTo10Px || browTo10Pre)) > Math.max(8, (cached.browTo10Px || browTo10Pre) * 0.22) ||
+    Math.hypot(foreheadPt.px - (cached.centerPx ?? foreheadPt.px), foreheadPt.py - (cached.centerPy ?? foreheadPt.py)) > Math.max(18, browTo10Pre * 0.65);
+
+  if (!faceChanged && (!isVideo || now - cached.ts < 260)) {
+    return cached.result;
+  }
+
+  try {
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!sampleCtx) return null;
+
+    const targetW = Math.min(280, srcW);
+    const targetH = Math.max(1, Math.round((srcH * targetW) / srcW));
+    if (sampleCanvas.width !== targetW || sampleCanvas.height !== targetH) {
+      sampleCanvas.width = targetW;
+      sampleCanvas.height = targetH;
+    }
+
+    sampleCtx.drawImage(mediaEl, 0, 0, targetW, targetH);
+    const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
+
+    const coverScale = Math.max(boxW / srcW, boxH / srcH);
+    const renderedW = srcW * coverScale;
+    const renderedH = srcH * coverScale;
+    const offsetX = (boxW - renderedW) / 2;
+    const offsetY = (boxH - renderedH) / 2;
+
+    const readAtBoxPx = (bx, by) => {
+      const normX = (bx - offsetX) / renderedW;
+      const normY = (by - offsetY) / renderedH;
+      const rawNormX = mirrored ? 1 - normX : normX;
+      if (rawNormX < 0 || rawNormX > 1 || normY < 0 || normY > 1) return null;
+      const sx = clamp(Math.round(rawNormX * (targetW - 1)), 0, targetW - 1);
+      const sy = clamp(Math.round(normY * (targetH - 1)), 0, targetH - 1);
+      const idx = (sy * targetW + sx) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      return { r, g, b, luma: 0.299 * r + 0.587 * g + 0.114 * b };
+    };
+
+    const upDx = foreheadPt.px - glabellaPt.px;
+    const upDy = foreheadPt.py - glabellaPt.py;
+    const browTo10Px = Math.hypot(upDx, upDy);
+    if (browTo10Px < 8) return null;
+    const ux = upDx / browTo10Px;
+    const uy = upDy / browTo10Px;
+    const pxPerpX = -uy;
+    const pxPerpY = ux;
+
+    // Sample skin & hair luminance across a 3-point forehead strip (-0.14..+0.14 width) so a
+    // center hair parting gap or forehead highlight never causes a false hairline trigger.
+    const halfLateral = clamp(browTo10Px * 0.14, 3, 14);
+    const sampleBand = (t) => {
+      const cx = glabellaPt.px + upDx * t;
+      const cy = glabellaPt.py + upDy * t;
+      const pts = [];
+      for (const off of [-halfLateral, 0, halfLateral]) {
+        const s = readAtBoxPx(cx + pxPerpX * off, cy + pxPerpY * off);
+        if (s) pts.push(s);
+      }
+      if (!pts.length) return null;
+      pts.sort((a, b) => a.luma - b.luma);
+      const mid = pts[Math.floor(pts.length / 2)];
+      return mid;
+    };
+
+    const skinSamples = [0.35, 0.5, 0.65].map(sampleBand).filter(Boolean);
+    if (!skinSamples.length) return null;
+    // Use median-low skin luma on upper forehead so specular forehead glare does not inflate contrast
+    const sortedSkin = [...skinSamples].sort((a, b) => a.luma - b.luma);
+    const skinRef = sortedSkin[Math.floor(sortedSkin.length * 0.4)];
+
+    // Measure lateral illumination balance across mid-forehead so contact shadow falls away from key light
+    const midCx = glabellaPt.px + upDx * 0.5;
+    const midCy = glabellaPt.py + upDy * 0.5;
+    const lightLeft = readAtBoxPx(midCx - halfLateral * 1.4, midCy);
+    const lightRight = readAtBoxPx(midCx + halfLateral * 1.4, midCy);
+    const sideDelta =
+      lightLeft && lightRight ? (lightLeft.luma - lightRight.luma) / 36 : 0;
+
+    const ambientLight = {
+      brightness: clamp(0.76 + (skinRef.luma / 165) * 0.28, 0.80, 1.04),
+      contrast: 1.05,
+      saturate: clamp(0.92 + ((skinRef.r - skinRef.b) / 90) * 0.14, 0.90, 1.06),
+      shadowOffsetX: clamp(sideDelta, -1.4, 1.4),
+    };
+
+    const profile = [];
+    let brightWallStreak = 0;
+    for (let t = 0.62; t <= 2.08; t += 0.05) {
+      const s = sampleBand(t);
+      if (!s) break;
+      // Stop scanning if we hit a bright wall/ceiling above the crown
+      if (t >= 0.95 && s.luma > skinRef.luma + 38) {
+        brightWallStreak++;
+        if (brightWallStreak >= 2) break;
+      } else {
+        brightWallStreak = 0;
+      }
+      const skinWarmth = skinRef.r - skinRef.b;
+      const sampleWarmth = s.r - s.b;
+      const lumaDrop = skinRef.luma - s.luma;
+      const warmthDrop = Math.max(0, skinWarmth - sampleWarmth);
+      // Combined score catches dark hair cleanly even when strong window backlighting lifts hair luminance
+      const hairScore = lumaDrop + warmthDrop * 0.75;
+      profile.push({ t, hairScore, ...s });
+    }
+    if (profile.length < 6) return null;
+
+    // Locate the strongest sustained hair band above t >= 0.78
+    let hairPeakIdx = -1;
+    let bestHairScore = -Infinity;
+    for (let i = 1; i < profile.length - 1; i++) {
+      if (profile[i].t < 0.78) continue;
+      const avg3 =
+        (profile[i - 1].hairScore +
+          profile[i].hairScore +
+          profile[i + 1].hairScore) /
+        3;
+      if (avg3 > bestHairScore) {
+        bestHairScore = avg3;
+        hairPeakIdx = i;
+      }
+    }
+
+    let hairlineMult = 1.02;
+    let partingOffsetMult = 0;
+    if (hairPeakIdx >= 1) {
+      const hairBand = profile[hairPeakIdx];
+      const contrast = skinRef.luma - hairBand.luma;
+      const cDiff = Math.hypot(
+        hairBand.r - skinRef.r,
+        hairBand.g - skinRef.g,
+        hairBand.b - skinRef.b
+      );
+      if (
+        bestHairScore >= 22 ||
+        contrast >= Math.max(18, skinRef.luma * 0.20) ||
+        cDiff >= 38
+      ) {
+        // Walk back down from the hair band to the exact skin-to-hair growth edge (~45% transition)
+        // with linear sub-step interpolation to avoid quantized step jumps
+        const edgeThresh = Math.min(34, Math.max(14, bestHairScore * 0.28));
+        let edgeT = profile[hairPeakIdx].t;
+        for (let i = hairPeakIdx; i >= 0; i--) {
+          if (profile[i].hairScore >= edgeThresh) {
+            edgeT = profile[i].t;
+          } else {
+            const p0 = profile[i];
+            const p1 = profile[i + 1];
+            if (p1 && p1.hairScore > p0.hairScore) {
+              const frac = clamp(
+                (edgeThresh - p0.hairScore) / (p1.hairScore - p0.hairScore),
+                0,
+                1
+              );
+              edgeT = p0.t + (p1.t - p0.t) * frac;
+            }
+            break;
+          }
+        }
+        hairlineMult = clamp(edgeT, 0.84, 1.88);
+
+        // Scan laterally just inside the hairline band to detect a visible middle hair partition (Sindoor parting)
+        const partT = Math.min(2.05, hairlineMult + 0.14);
+        const partCx = glabellaPt.px + upDx * partT;
+        const partCy = glabellaPt.py + upDy * partT;
+        const lateralFracs = [-0.18, -0.12, -0.06, 0, 0.06, 0.12, 0.18];
+        const partSamples = lateralFracs
+          .map((f) => {
+            const s = readAtBoxPx(
+              partCx + pxPerpX * (f * browTo10Px),
+              partCy + pxPerpY * (f * browTo10Px)
+            );
+            return s ? { f, ...s } : null;
+          })
+          .filter(Boolean);
+        if (partSamples.length >= 5) {
+          const sortedLuma = [...partSamples].sort((a, b) => a.luma - b.luma);
+          const flankLuma = sortedLuma[Math.floor(sortedLuma.length * 0.45)].luma;
+          let bestPart = null;
+          for (const s of partSamples) {
+            if (Math.abs(s.f) > 0.12) continue;
+            if (!bestPart || s.luma > bestPart.luma) bestPart = s;
+          }
+          if (
+            bestPart &&
+            flankLuma < skinRef.luma - 10 &&
+            bestPart.luma - flankLuma >= 12 &&
+            bestPart.luma <= skinRef.luma + 30
+          ) {
+            partingOffsetMult = clamp(bestPart.f * 0.85, -0.09, 0.09);
+          }
+        }
+      }
+    }
+
+    const prevRes = isVideo && !faceChanged ? cached?.result : null;
+    const smoothHairMult = prevRes
+      ? prevRes.hairlineMult + (hairlineMult - prevRes.hairlineMult) * 0.14
+      : hairlineMult;
+    const smoothPartMult =
+      prevRes && typeof prevRes.partingOffsetMult === 'number'
+        ? prevRes.partingOffsetMult + (partingOffsetMult - prevRes.partingOffsetMult) * 0.14
+        : partingOffsetMult;
+    const prevLight = prevRes?.ambientLight;
+    const smoothedLight = prevLight
+      ? {
+          brightness: prevLight.brightness + (ambientLight.brightness - prevLight.brightness) * 0.15,
+          contrast: 1.05,
+          saturate: prevLight.saturate + (ambientLight.saturate - prevLight.saturate) * 0.15,
+          shadowOffsetX: prevLight.shadowOffsetX + (ambientLight.shadowOffsetX - prevLight.shadowOffsetX) * 0.15,
+        }
+      : ambientLight;
+
+    const result = {
+      hairlineMult: smoothHairMult,
+      partingOffsetMult: smoothPartMult,
+      crownSpanMult: 0.72,
+      ambientLight: smoothedLight,
+    };
+    hairlineSampleCache.set(mediaEl, {
+      srcKey,
+      boxW,
+      boxH,
+      ts: now,
+      browTo10Px,
+      centerPx: foreheadPt.px,
+      centerPy: foreheadPt.py,
+      result,
+    });
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Analyses an individual user's forehead geometry from MediaPipe Face Mesh landmarks
+ * (temples 54/284, forehead center 151, top 10, eyebrow peaks 105/334 & glabella 9)
+ * paired with skin-vs-hair segmentation (`sampleForeheadHairline`) to measure forehead
+ * width, height, centre point, eyebrow line, estimated hairline, and head-chain reach.
+ */
+export function analyzeForeheadGeometry(
+  landmarks,
+  {
+    mediaEl = null,
+    mediaW,
+    mediaH,
+    boxW = 845,
+    boxH = 528,
+    mirrored = false,
+  } = {}
+) {
+  if (!landmarks || landmarks.length < 455) return null;
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const toBox = (idx) =>
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
+
+  const forehead = toBox(10);
+  const glabella = landmarks[9] ? toBox(9) : null;
+  const chin = toBox(152);
+  const leftCheek = toBox(234);
+  const rightCheek = toBox(454);
+  const faceWidthPx = Math.max(24, pxDist(leftCheek, rightCheek));
+  const faceHeightPx = Math.max(30, pxDist(forehead, chin));
+
+  const hasForeheadMesh =
+    glabella &&
+    glabella.py > forehead.py + faceHeightPx * 0.08 &&
+    pxDist(forehead, glabella) < faceHeightPx * 0.55;
+
+  const leftTemple = landmarks[54] ? toBox(54) : null;
+  const rightTemple = landmarks[284] ? toBox(284) : null;
+  const hasTemples =
+    leftTemple &&
+    rightTemple &&
+    pxDist(leftTemple, rightTemple) > faceWidthPx * 0.35 &&
+    pxDist(leftTemple, rightTemple) < faceWidthPx * 1.15;
+
+  const foreheadWidthPx = hasTemples
+    ? pxDist(leftTemple, rightTemple)
+    : faceWidthPx * 0.84;
+
+  const templeMidPx = hasTemples
+    ? (leftTemple.px + rightTemple.px) * 0.5
+    : forehead.px;
+
+  // Locate highest eyebrow arch ridge (105/334/9) so pendant never overlaps eyebrows
+  const browCandidates = [glabella];
+  if (landmarks[105]) browCandidates.push(toBox(105));
+  if (landmarks[334]) browCandidates.push(toBox(334));
+  const validBrows = browCandidates.filter(
+    (b) =>
+      b &&
+      b.py > forehead.py + faceHeightPx * 0.06 &&
+      pxDist(forehead, b) < faceHeightPx * 0.58
+  );
+  const eyebrowTopPy = validBrows.length
+    ? Math.min(...validBrows.map((b) => b.py))
+    : glabella
+    ? glabella.py
+    : forehead.py + faceHeightPx * 0.28;
+  const eyebrowPosPx = {
+    px: glabella ? glabella.px : templeMidPx,
+    py: eyebrowTopPy,
+  };
+
+  if (!hasForeheadMesh) {
+    const fallbackSpanPx = faceHeightPx * 0.28;
+    const estHairPy = forehead.py;
+    const centerPy = (estHairPy + eyebrowTopPy) * 0.5;
+    return {
+      hasForeheadMesh: false,
+      foreheadWidthPx,
+      foreheadHeightPx: fallbackSpanPx,
+      foreheadCenter: {
+        px: templeMidPx,
+        py: centerPy,
+        x: clamp((templeMidPx / safeBoxW) * 100, 6, 94),
+        y: clamp((centerPy / safeBoxH) * 100, 4, 92),
+      },
+      eyebrowPosition: {
+        px: eyebrowPosPx.px,
+        py: eyebrowPosPx.py,
+        x: clamp((eyebrowPosPx.px / safeBoxW) * 100, 6, 94),
+        y: clamp((eyebrowPosPx.py / safeBoxH) * 100, 4, 92),
+      },
+      estimatedHairline: {
+        px: forehead.px,
+        py: estHairPy,
+        x: clamp((forehead.px / safeBoxW) * 100, 6, 94),
+        y: clamp((estHairPy / safeBoxH) * 100, 4, 92),
+        hairlineMult: 1.0,
+      },
+      chainLengthPx: fallbackSpanPx * 0.72,
+      ambientLight: null,
+    };
+  }
+
+  const browTo10Px = Math.max(14, pxDist(glabella, forehead));
+  const upFromBrowX = (forehead.px - glabella.px) / browTo10Px;
+  const upFromBrowY = (forehead.py - glabella.py) / browTo10Px;
+
+  const sampled = sampleForeheadHairline(mediaEl, glabella, forehead, {
+    mediaW,
+    mediaH,
+    boxW: safeBoxW,
+    boxH: safeBoxH,
+    mirrored,
+  });
+
+  const hairlineMult = sampled?.hairlineMult ?? 1.02;
+  const partingOffsetMult = sampled?.partingOffsetMult ?? 0;
+  const hairlinePartShiftPx = partingOffsetMult * browTo10Px;
+  const crownSpanMult = sampled?.crownSpanMult ?? 0.72;
+  const foreheadSpanPx = browTo10Px * hairlineMult;
+  const hairlinePx =
+    templeMidPx * 0.45 +
+    (glabella.px + upFromBrowX * foreheadSpanPx) * 0.55 +
+    -upFromBrowY * hairlinePartShiftPx;
+  const hairlinePy =
+    glabella.py +
+    upFromBrowY * foreheadSpanPx +
+    upFromBrowX * hairlinePartShiftPx;
+
+  // Center of forehead sits mid-way between eyebrow ridge and estimated hairline
+  const foreheadHeightPx = Math.max(16, Math.abs(eyebrowTopPy - hairlinePy));
+  const center151 = landmarks[151] ? toBox(151) : null;
+  const valid151 =
+    center151 &&
+    center151.py > hairlinePy &&
+    center151.py < eyebrowTopPy &&
+    Math.abs(center151.px - templeMidPx) < foreheadWidthPx * 0.3;
+  const foreheadCenterPx =
+    (valid151
+      ? templeMidPx * 0.5 + center151.px * 0.5
+      : (templeMidPx + hairlinePx) * 0.5) +
+    -upFromBrowY * hairlinePartShiftPx * 0.5;
+  const foreheadCenterPy = (hairlinePy + eyebrowTopPy) * 0.5;
+
+  return {
+    hasForeheadMesh: true,
+    foreheadWidthPx,
+    foreheadHeightPx,
+    foreheadSpanPx,
+    upFromBrowX,
+    upFromBrowY,
+    foreheadCenter: {
+      px: foreheadCenterPx,
+      py: foreheadCenterPy,
+      x: clamp((foreheadCenterPx / safeBoxW) * 100, 6, 94),
+      y: clamp((foreheadCenterPy / safeBoxH) * 100, 4, 92),
+    },
+    eyebrowPosition: {
+      px: eyebrowPosPx.px,
+      py: eyebrowTopPy,
+      x: clamp((eyebrowPosPx.px / safeBoxW) * 100, 6, 94),
+      y: clamp((eyebrowTopPy / safeBoxH) * 100, 4, 92),
+    },
+    estimatedHairline: {
+      px: hairlinePx,
+      py: hairlinePy,
+      x: clamp((hairlinePx / safeBoxW) * 100, 6, 94),
+      y: clamp((hairlinePy / safeBoxH) * 100, 4, 92),
+      hairlineMult,
+      partingOffsetMult,
+    },
+    chainLengthPx: browTo10Px * crownSpanMult,
+    ambientLight: sampled?.ambientLight || null,
+  };
+}
+
+/**
+ * Picks the pose matching the primary foreground face (or largest foreground torso
+ * when no face landmarks are present) so background people cannot steal necklaces/wrists.
+ */
+export function selectPrimaryPoseLandmarks(poseLandmarksList, primaryFaceLandmarks = null) {
+  if (!Array.isArray(poseLandmarksList) || poseLandmarksList.length === 0) {
+    return null;
+  }
+  if (poseLandmarksList.length === 1 && !primaryFaceLandmarks) {
+    return poseLandmarksList[0];
+  }
+
+  let faceCenter = null;
+  let faceSpanX = 0;
+  if (primaryFaceLandmarks && primaryFaceLandmarks.length >= 455) {
+    const nose = primaryFaceLandmarks[1] || primaryFaceLandmarks[10];
+    if (nose) {
+      faceCenter = { x: nose.x, y: nose.y };
+      faceSpanX = Math.max(
+        0.05,
+        Math.abs((primaryFaceLandmarks[454]?.x ?? nose.x) - (primaryFaceLandmarks[234]?.x ?? nose.x))
+      );
+    }
+  }
+
+  let best = null;
+  let bestScore = -Infinity;
+  for (const pose of poseLandmarksList) {
+    if (!pose || pose.length < 13) continue;
+    const p11 = pose[11];
+    const p12 = pose[12];
+    const poseNose = pose[0];
+    const shoulderSpan =
+      p11 && p12 ? Math.hypot(p12.x - p11.x, p12.y - p11.y) : 0;
+
+    if (faceCenter && poseNose) {
+      const dx = Math.abs(poseNose.x - faceCenter.x);
+      const dy = Math.abs(poseNose.y - faceCenter.y);
+      const alignScore = shoulderSpan - (dx + dy * 0.7) * 2.2;
+      if (dx <= Math.max(0.28, faceSpanX * 1.8) && alignScore > bestScore) {
+        bestScore = alignScore;
+        best = pose;
+      }
+    } else if (shoulderSpan > bestScore) {
+      bestScore = shoulderSpan;
+      best = pose;
+    }
+  }
+
+  return best || (faceCenter ? null : poseLandmarksList[0]);
+}
+
+function isPoseLandmarkVisible(pt) {
+  if (!pt) return false;
+  const vis = pt.visibility ?? 1;
+  const pres = pt.presence ?? 1;
+  return (
+    vis >= 0.28 &&
+    pres >= 0.28 &&
+    pt.x >= -0.14 &&
+    pt.x <= 1.14 &&
+    pt.y >= -0.04 &&
+    pt.y <= 0.99
+  );
+}
+
+// FaceMesh outer perimeter landmarks used to occlude necklaces strictly below the chin & jawline
+const FACE_JAW_MASK_INDICES = [
+  234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288,
+  361, 323, 454, 356, 389, 251, 284, 332, 297, 338, 10, 109, 67, 103, 54, 21, 162, 127,
+];
+
+/**
+ * Builds normalized (0..1) face & jawline perimeter points for SVG occlusion masking so
+ * necklaces/chains never overlap the wearer's chin, cheeks, or face at any angle.
+ */
+export function buildFaceJawContour(
+  faceLandmarks,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!faceLandmarks || faceLandmarks.length < 455) return null;
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const pts = [];
+  let sumX = 0;
+  let sumY = 0;
+  for (const idx of FACE_JAW_MASK_INDICES) {
+    const lm = faceLandmarks[idx];
+    if (!lm) continue;
+    const mapped = mapPointToBox(lm, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const nx = mapped.px / safeBoxW;
+    const ny = mapped.py / safeBoxH;
+    pts.push({ x: nx, y: ny, idx });
+    sumX += nx;
+    sumY += ny;
+  }
+  if (pts.length < 12) return null;
+  const cx = sumX / pts.length;
+  const cy = sumY / pts.length;
+  return pts.map((p) => ({
+    x: clamp(cx + (p.x - cx) * 1.045, 0, 1),
+    y: clamp(
+      cy + (p.y - cy) * (p.y > cy ? 1.03 : 1.06),
+      0,
+      1
+    ),
+  }));
+}
+
+/**
+ * Computes collarbone/neck-base necklace placement anchored anatomically between
+ * the lower head (face landmarks) and shoulder line (PoseLandmarker 11 & 12),
+ * in isotropic pixel space so neck proportions stay consistent across all people
+ * and screen sizes without dropping off the chest.
+ */
+export function computeNecklaceBodyAnchor(
+  poseLandmarks,
+  {
+    faceLandmarks = null,
+    mediaW,
+    mediaH,
+    boxW,
+    boxH,
+    mirrored = false,
+    category = '',
+  } = {}
+) {
+  if (!poseLandmarks || poseLandmarks.length < 13) return null;
+  const p11 = poseLandmarks[11];
+  const p12 = poseLandmarks[12];
+  if (!isPoseLandmarkVisible(p11) || !isPoseLandmarkVisible(p12)) return null;
+
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const b11 = mapPointToBox(p11, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const b12 = mapPointToBox(p12, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const sLeft = b11.px <= b12.px ? b11 : b12;
+  const sRight = b11.px <= b12.px ? b12 : b11;
+
+  const shoulderWidthPx = Math.max(24, Math.hypot(sRight.px - sLeft.px, sRight.py - sLeft.py));
+  const shoulderMidPx = (sLeft.px + sRight.px) * 0.5;
+  const shoulderMidPy = (sLeft.py + sRight.py) * 0.5;
+
+  // Body roll follows torso shoulders cleanly with a small deadband so micro-jitter stays rock-still;
+  // disable monocular Pose-Z yaw wobble so the necklace never floats off the chest plane.
+  let bodyRoll = (Math.atan2(sRight.py - sLeft.py, sRight.px - sLeft.px) * 180) / Math.PI;
+  if (bodyRoll > 90) bodyRoll -= 180;
+  if (bodyRoll < -90) bodyRoll += 180;
+  bodyRoll = clamp(bodyRoll, -34, 34);
+  if (Math.abs(bodyRoll) < 2.8) bodyRoll = 0;
+  else bodyRoll -= Math.sign(bodyRoll) * 2.8;
+
+  const bodyYaw = 0;
+
+  // Unit vector perpendicular to shoulder line pointing down the chest (pixel space)
+  const sdx = (sRight.px - sLeft.px) / shoulderWidthPx;
+  const sdy = (sRight.py - sLeft.py) / shoulderWidthPx;
+  const chestDownX = -sdy;
+  const chestDownY = sdx;
+
+  const catLower = category.toLowerCase();
+  const isLong = catLower.includes('haram') || catLower.includes('dollar');
+  const isChoker = catLower.includes('choker');
+
+  let anchorPx = shoulderMidPx;
+  let anchorPy = shoulderMidPy;
+  let neckWidthPx = shoulderWidthPx * 0.38;
+  let yawOffset = 0;
+  let faceYawDeg = bodyYaw;
+  let faceJawContour = null;
+
+  // Cross-validate that pose shoulders belong horizontally to the primary foreground face
+  if (faceLandmarks && faceLandmarks.length >= 455) {
+    const fLeftCheek = mapPointToBox(faceLandmarks[234], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const fRightCheek = mapPointToBox(faceLandmarks[454], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const fWidthPx = Math.max(20, Math.hypot(fRightCheek.px - fLeftCheek.px, fRightCheek.py - fLeftCheek.py));
+    const neckCenterPx = (fLeftCheek.px + fRightCheek.px) * 0.5;
+    if (Math.abs(shoulderMidPx - neckCenterPx) > fWidthPx * 1.45) {
+      return null;
+    }
+    neckWidthPx = clamp(
+      Math.max(neckWidthPx, fWidthPx * 0.98),
+      fWidthPx * 0.9,
+      fWidthPx * 1.08
+    );
+
+    const fNose = faceLandmarks[1]
+      ? mapPointToBox(faceLandmarks[1], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+      : null;
+    if (fNose) {
+      const fSpanPx = Math.max(16, Math.abs(fRightCheek.px - fLeftCheek.px));
+      const fMinPx = Math.min(fLeftCheek.px, fRightCheek.px);
+      yawOffset = clamp((fNose.px - fMinPx) / fSpanPx - 0.5, -0.52, 0.52);
+      faceYawDeg =
+        Math.abs(yawOffset) < 0.09
+          ? 0
+          : clamp((yawOffset - Math.sign(yawOffset) * 0.09) * 50, -24, 24);
+      if (Math.abs(yawOffset) > 0.09) {
+        const effTurn = Math.abs(yawOffset) - 0.09;
+        neckWidthPx *= Math.max(0.8, 1 - effTurn * 0.36);
+      }
+    }
+    faceJawContour = buildFaceJawContour(faceLandmarks, {
+      mediaW,
+      mediaH,
+      boxW: safeBoxW,
+      boxH: safeBoxH,
+      mirrored,
+    });
+  }
+
+  // Keep necklace position/rotation anchored to shoulders/torso (11/12), while blending
+  // horizontal center toward the face/neck axis when face landmarks are present so 3/4 body turns
+  // keep the necklace centered on the neck instead of drifting toward the closer shoulder.
+  let neckBasePx = shoulderMidPx;
+  if (faceLandmarks && faceLandmarks.length > 454) {
+    const lCheekX = (mirrored ? 1 - faceLandmarks[234].x : faceLandmarks[234].x) * safeBoxW;
+    const rCheekX = (mirrored ? 1 - faceLandmarks[454].x : faceLandmarks[454].x) * safeBoxW;
+    const faceCenterPx = (lCheekX + rCheekX) * 0.5;
+    if (Number.isFinite(faceCenterPx)) {
+      neckBasePx =
+        Math.abs(shoulderMidPx - faceCenterPx) > neckWidthPx * 0.45
+          ? faceCenterPx
+          : shoulderMidPx * 0.35 + faceCenterPx * 0.65;
+    }
+  }
+  const chestDropRatio = isLong ? 0.08 : isChoker ? -0.015 : 0.008;
+  const effTurnShift =
+    Math.abs(yawOffset) > 0.09
+      ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neckWidthPx * 0.24
+      : 0;
+  anchorPx = neckBasePx + chestDownX * shoulderWidthPx * chestDropRatio + effTurnShift;
+  anchorPy = shoulderMidPy + chestDownY * shoulderWidthPx * chestDropRatio;
+
+  const neckRefUnit = (neckWidthPx / REF_STAGE_W) * 100;
+
+  return {
+    trackedLabel: 'Body & Collarbone Active',
+    anchors: [
+      {
+        key: 'necklace',
+        x: clamp((anchorPx / safeBoxW) * 100, 6, 94),
+        y: clamp((anchorPy / safeBoxH) * 100, 10, 92),
+        scale: clamp(neckRefUnit / 20.0, 0.3, 2.25),
+        neckWidthPct: clamp((neckWidthPx / safeBoxW) * 100, 10, 64),
+        rotation: bodyRoll,
+        rotateX: 6,
+        rotateY: faceYawDeg,
+        yawOffset,
+        faceJawContour,
+      },
+    ],
+  };
+}
+
+/**
+ * Fallback wrist tracking from PoseLandmarker (elbows 13/14 and wrists 15/16)
+ * when fingers are not extended for HandLandmarker.
+ */
+export function computePoseWristAnchor(
+  poseLandmarks,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!poseLandmarks || poseLandmarks.length < 17) return null;
+  const pairs = [
+    { elbow: poseLandmarks[13], wrist: poseLandmarks[15] },
+    { elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
+  ];
+
+  const visible = pairs
+    .filter((p) => isPoseLandmarkVisible(p.wrist))
+    .sort((a, b) => (b.wrist.visibility ?? 1) - (a.wrist.visibility ?? 1));
+
+  if (visible.length === 0) return null;
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const chosen = visible[0];
+  const wrist = mapPointToBox(chosen.wrist, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const elbow = isPoseLandmarkVisible(chosen.elbow)
+    ? mapPointToBox(chosen.elbow, mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+    : { px: wrist.px, py: wrist.py + safeBoxH * 0.12, x: wrist.x, y: wrist.y + 12 };
+
+  const forearmLenPx = Math.max(24, Math.hypot(wrist.px - elbow.px, wrist.py - elbow.py));
+  const forearmRefUnit = (forearmLenPx / REF_STAGE_W) * 100;
+  const angle =
+    (Math.atan2(wrist.py - elbow.py, wrist.px - elbow.px) * 180) / Math.PI + 90;
+
+  return {
+    trackedLabel: 'Body Wrist Landmark Active',
+    anchors: [
+      {
+        key: 'bracelet',
+        x: clamp(wrist.x, 6, 94),
+        y: clamp(wrist.y, 6, 94),
+        scale: clamp(forearmRefUnit / 18, 0.28, 1.65),
+        rotation: angle,
+      },
+    ],
+  };
+}
+
+export function computeFaceAnchors(
+  landmarks,
+  zone,
+  {
+    mediaEl = null,
+    mediaW,
+    mediaH,
+    boxW,
+    boxH,
+    mirrored = false,
+    category = '',
+    audience = '',
+    poseLandmarks = null,
+    noseSide = 'auto',
+  } = {}
+) {
+  // For necklaces, prioritize body/shoulder landmarks blended cleanly with face neck midline
+  if (zone === 'necklace' && poseLandmarks) {
+    const bodyNecklace = computeNecklaceBodyAnchor(poseLandmarks, {
+      faceLandmarks: landmarks,
+      mediaW,
+      mediaH,
+      boxW,
+      boxH,
+      mirrored,
+      category,
+    });
+    if (bodyNecklace) return bodyNecklace;
+  }
+
+  if (!landmarks || landmarks.length < 455) return null;
+
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const toBox = (idx) =>
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const toPctX = (px) => (px / safeBoxW) * 100;
+  const toPctY = (py) => (py / safeBoxH) * 100;
+  const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
+
+  const leftEye = toBox(33);
+  const rightEye = toBox(263);
+  const forehead = toBox(10);
+  const noseTip = landmarks[1] ? toBox(1) : toBox(279);
+  const chin = toBox(152);
+  const leftCheek = toBox(234);
+  const rightCheek = toBox(454);
+  const leftJaw = toBox(177);
+  const rightJaw = toBox(401);
+  const noseWing = toBox(279);
+
+  // Compute all face geometry in isotropic pixel coordinates so aspect ratios & tilts never skew positions
+  const faceWidthPx = Math.max(24, pxDist(leftCheek, rightCheek));
+  const faceHeightPx = Math.max(30, pxDist(forehead, chin));
+  const dxPx = rightEye.px - leftEye.px;
+  const dyPx = rightEye.py - leftEye.py;
+  let roll = (Math.atan2(dyPx, dxPx) * 180) / Math.PI;
+  if (roll > 90) roll -= 180;
+  if (roll < -90) roll += 180;
+
+  const uxPx = (chin.px - forehead.px) / faceHeightPx;
+  const uyPx = (chin.py - forehead.py) / faceHeightPx;
+
+  // Estimate horizontal head yaw (-0.52 turned to one side, 0 centered, +0.52 other side) & pitch
+  const faceSpanPx = Math.max(16, Math.abs(rightCheek.px - leftCheek.px));
+  const faceMinPx = Math.min(leftCheek.px, rightCheek.px);
+  const yawOffset = clamp((noseTip.px - faceMinPx) / faceSpanPx - 0.5, -0.52, 0.52);
+  const eyeMidPy = (leftEye.py + rightEye.py) * 0.5;
+  const pitchOffset = clamp((noseTip.py - eyeMidPy) / faceHeightPx - 0.32, -0.35, 0.35);
+  const yawDeg = clamp(yawOffset * 52, -28, 28);
+  const pitchDeg = clamp(pitchOffset * 28, -12, 12);
+
+  // Pixel-consistent face size reference normalized to REF_STAGE_W (845px) so scaling stays identical
+  // across small/large screens, responsive breakpoints, and near/far webcam distances.
+  const neutralWidthPx = Math.max(faceWidthPx, faceHeightPx * 0.62);
+  const faceScaleUnit = (neutralWidthPx / REF_STAGE_W) * 100;
+
+  if (zone === 'earrings') {
+    const earScale = clamp(faceScaleUnit / 38, 0.22, 1.65);
+    const faceCenterPx = (leftCheek.px + rightCheek.px) * 0.5;
+    const leftOutward = leftJaw.px < faceCenterPx ? -1 : 1;
+    const rightOutward = rightJaw.px < faceCenterPx ? -1 : 1;
+
+    // Eye-to-cheek lateral margin shrinks sharply on the far side even during a mild 10deg head turn
+    const leftSideSpan = Math.max(1, Math.abs(leftEye.px - leftCheek.px));
+    const rightSideSpan = Math.max(1, Math.abs(rightEye.px - rightCheek.px));
+    const maxSideSpan = Math.max(leftSideSpan, rightSideSpan);
+
+    const leftEarHidden =
+      (leftJaw.px < faceCenterPx && yawOffset < -0.17) ||
+      (leftJaw.px > faceCenterPx && yawOffset > 0.17) ||
+      leftSideSpan < maxSideSpan * 0.56;
+    const rightEarHidden =
+      (rightJaw.px < faceCenterPx && yawOffset < -0.17) ||
+      (rightJaw.px > faceCenterPx && yawOffset > 0.17) ||
+      rightSideSpan < maxSideSpan * 0.56;
+
+    // Anchor horizontal X to the outer cheek/tragus edge (234/454) in pixels so aspect ratio never shifts ears
+    const yawEarBackPx = (outwardDir) => {
+      const basePx = neutralWidthPx * 0.034;
+      const absYaw = Math.abs(yawOffset);
+      if (absYaw < 0.02) return basePx;
+      const isFacingEar = outwardDir * yawOffset < 0;
+      if (!isFacingEar) {
+        return basePx * clamp(1 - absYaw / 0.18, 0, 1);
+      }
+      const pinnaProjectionPx = faceHeightPx * 0.11 * absYaw;
+      return basePx + pinnaProjectionPx;
+    };
+
+    const isGentsSingleStud =
+      /\b(gents?|men'?s?|male|boy'?s?)\b.*\b(stud|ear)\b|\b(stud|ear)\b.*\b(gents?|men'?s?|male|boy'?s?)\b/i.test(
+        category
+      ) ||
+      (/\b(men|male|gents|boy)\b/i.test(`${category} ${audience}`) &&
+        /\b(stud|ear)\b/i.test(category));
+
+    let showLeftAnchor = !leftEarHidden;
+    let showRightAnchor = !rightEarHidden;
+
+    if (isGentsSingleStud) {
+      // Never wear both side studs at once for gents:
+      // - When turned to expose one ear, show only that ear's stud
+      // - When front-facing (default), show only on the user's left ear (454 = rightAnchor)
+      if (!leftEarHidden && rightEarHidden) {
+        showLeftAnchor = true;
+        showRightAnchor = false;
+      } else if (!rightEarHidden && leftEarHidden) {
+        showLeftAnchor = false;
+        showRightAnchor = true;
+      } else if (leftEarHidden && rightEarHidden) {
+        showLeftAnchor = false;
+        showRightAnchor = false;
+      } else if (Math.abs(yawOffset) >= 0.09 && leftSideSpan > rightSideSpan * 1.25) {
+        showLeftAnchor = true;
+        showRightAnchor = false;
+      } else {
+        showLeftAnchor = false;
+        showRightAnchor = true;
+      }
+    }
+
+    const leftFacing = leftOutward * yawOffset < 0;
+    const rightFacing = rightOutward * yawOffset < 0;
+
+    const leftAnchor = {
+      key: 'ear-left',
+      x: clamp(
+        toPctX(
+          leftCheek.px * 0.85 +
+            leftJaw.px * 0.15 +
+            leftOutward * yawEarBackPx(leftOutward)
+        ),
+        2,
+        98
+      ),
+      y: clamp(toPctY(leftCheek.py * 0.50 + leftJaw.py * 0.50), 6, 94),
+      scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
+      rotation: roll * 0.14,
+      rotateX: clamp(pitchDeg * 0.35, -5, 5),
+      rotateY: yawDeg,
+      opacity: showLeftAnchor ? 1 : 0,
+    };
+    const rightAnchor = {
+      key: 'ear-right',
+      x: clamp(
+        toPctX(
+          rightCheek.px * 0.85 +
+            rightJaw.px * 0.15 +
+            rightOutward * yawEarBackPx(rightOutward)
+        ),
+        2,
+        98
+      ),
+      y: clamp(toPctY(rightCheek.py * 0.50 + rightJaw.py * 0.50), 6, 94),
+      scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
+      rotation: roll * 0.14,
+      rotateX: clamp(pitchDeg * 0.35, -5, 5),
+      rotateY: yawDeg,
+      opacity: showRightAnchor ? 1 : 0,
+    };
+    return {
+      trackedLabel: 'Face & Ear Landmarks Active',
+      anchors: [leftAnchor, rightAnchor],
+    };
+  }
+
+  if (zone === 'nosepin') {
+    const wingA = noseWing;
+    const creaseA = landmarks[278] ? toBox(278) : null;
+    const validCreaseA =
+      creaseA &&
+      creaseA.px !== wingA.px &&
+      pxDist(creaseA, wingA) < faceWidthPx * 0.22
+        ? creaseA
+        : null;
+
+    // Opposite nostril landmarks (49 = alar wing, 48 = alar crease), falling back to mirrored across noseTip
+    const rawWingB = landmarks[49] ? toBox(49) : null;
+    const hasRealWingB =
+      rawWingB &&
+      Math.abs(rawWingB.px - wingA.px) > faceWidthPx * 0.08 &&
+      pxDist(rawWingB, noseTip) < faceWidthPx * 0.45;
+    const wingB = hasRealWingB
+      ? rawWingB
+      : { px: noseTip.px * 2 - wingA.px, py: wingA.py };
+
+    const rawCreaseB = landmarks[48] ? toBox(48) : null;
+    const validCreaseB =
+      hasRealWingB &&
+      rawCreaseB &&
+      rawCreaseB.px !== wingB.px &&
+      pxDist(rawCreaseB, wingB) < faceWidthPx * 0.22
+        ? rawCreaseB
+        : validCreaseA
+        ? { px: noseTip.px * 2 - validCreaseA.px, py: validCreaseA.py }
+        : null;
+
+    const aIsLeft = wingA.px < noseTip.px;
+    const leftWing = aIsLeft ? wingA : wingB;
+    const leftCrease = aIsLeft ? validCreaseA : validCreaseB;
+    const rightWing = aIsLeft ? wingB : wingA;
+    const rightCrease = aIsLeft ? validCreaseB : validCreaseA;
+
+    const absYaw = Math.abs(yawOffset);
+    const leftSpan = Math.abs(leftWing.px - noseTip.px);
+    const rightSpan = Math.abs(rightWing.px - noseTip.px);
+
+    // Measure canonical reference dome offset from the reference left-side (or larger camera-facing) wing
+    const refSide =
+      absYaw >= 0.14
+        ? yawOffset < 0
+          ? 'right'
+          : 'left'
+        : leftSpan >= rightSpan * 0.85
+        ? 'left'
+        : 'right';
+    const refWing = refSide === 'left' ? leftWing : rightWing;
+    const refCrease = refSide === 'left' ? leftCrease : rightCrease;
+
+    const sideT = clamp((absYaw - 0.08) / 0.24, 0, 1);
+    const sideBlend = sideT * sideT * (3 - 2 * sideT);
+    const tipPull = 0.24 * (1 - sideBlend) + 0.15 * sideBlend;
+    const remaining = 1 - tipPull;
+    const wingWeight = refCrease ? remaining * 0.64 : remaining;
+    const creaseWeight = refCrease ? remaining * 0.36 : 0;
+
+    const refPx = refCrease
+      ? refWing.px * wingWeight + refCrease.px * creaseWeight + noseTip.px * tipPull
+      : refWing.px * wingWeight + noseTip.px * tipPull;
+    const upLiftPx = faceHeightPx * (0.011 + sideBlend * 0.008);
+    const refPy =
+      (refCrease ? refWing.py * 0.44 + refCrease.py * 0.56 : refWing.py) - upLiftPx;
+
+    // Decompose reference nostril point along rolled face axes in isotropic pixels
+    const rollRad = (roll * Math.PI) / 180;
+    const ex = Math.cos(rollRad);
+    const ey = Math.sin(rollRad);
+    const nx = -ey;
+    const ny = ex;
+    const relPx = refPx - noseTip.px;
+    const relPy = refPy - noseTip.py;
+    const minLateralPx = faceWidthPx * 0.045;
+    const refLateralMagPx = Math.max(minLateralPx, Math.abs(relPx * ex + relPy * ey));
+    const refDownCompPx = relPx * nx + relPy * ny;
+
+    // Choose target side; in 3/4 or side profile automatically use the visible camera-facing nostril dome
+    let chosenSide = noseSide;
+    if (chosenSide === 'auto') {
+      if (absYaw >= 0.14) chosenSide = yawOffset < 0 ? 'right' : 'left';
+      else chosenSide = aIsLeft ? 'left' : 'right';
+    } else if (absYaw >= 0.14) {
+      const chosenSpan = chosenSide === 'left' ? leftSpan : rightSpan;
+      const oppSpan = chosenSide === 'left' ? rightSpan : leftSpan;
+      if (chosenSpan < oppSpan * 0.65) {
+        chosenSide = yawOffset < 0 ? 'right' : 'left';
+      }
+    }
+
+    const signedLateralPx = chosenSide === 'left' ? -refLateralMagPx : refLateralMagPx;
+    const anchorPx = noseTip.px + ex * signedLateralPx + nx * refDownCompPx;
+    const anchorPy = noseTip.py + ey * signedLateralPx + ny * refDownCompPx;
+    const resolvedSide = chosenSide;
+
+    return {
+      trackedLabel: 'Nose Landmark Active',
+      anchors: [
+        {
+          key: 'nosepin',
+          x: clamp(toPctX(anchorPx), 6, 94),
+          y: clamp(toPctY(anchorPy), 6, 94),
+          scale: clamp(faceScaleUnit / 50, 0.20, 1.35),
+          noseSide: resolvedSide,
+          rotation: roll * 0.55,
+          rotateX: clamp(pitchDeg * 0.4, -8, 8),
+          rotateY: clamp(yawDeg * 1.1, -34, 34),
+          opacity: 1,
+        },
+      ],
+    };
+  }
+
+  if (zone === 'maang-tikka') {
+    const metrics = analyzeForeheadGeometry(landmarks, {
+      mediaEl,
+      mediaW,
+      mediaH,
+      boxW: safeBoxW,
+      boxH: safeBoxH,
+      mirrored,
+    });
+
+    let tikkaPx = forehead.px;
+    let tikkaPy = forehead.py;
+    let tikkaScale = clamp(faceScaleUnit / 34, 0.22, 1.50);
+    let chainFlexPct = 104;
+    let tikkaAmbient = metrics?.ambientLight || null;
+    let chainLengthPx = metrics?.chainLengthPx || faceHeightPx * 0.2;
+
+    if (metrics?.hasForeheadMesh) {
+      const {
+        foreheadSpanPx,
+        foreheadWidthPx,
+        upFromBrowX,
+        upFromBrowY,
+        estimatedHairline,
+        eyebrowPosition,
+      } = metrics;
+
+      // ── Establish coordinate landmarks ────────────────────────────────────
+      const glabellaBox = landmarks[9]
+        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+        : null;
+      const eyebrowPy = eyebrowPosition.py;         // Y of highest eyebrow point (larger = lower on screen)
+      const lm10py = forehead.py;                   // Y of landmark 10 — top of forehead mesh
+      const browTo10Px = Math.max(14, foreheadSpanPx);
+
+      // ── X: midline ────────────────────────────────────────────────────────
+      // Glabella (lm9) + landmark 10 blend keeps pendant on the hair parting for
+      // any head tilt.
+      tikkaPx = glabellaBox
+        ? glabellaBox.px * 0.4 + forehead.px * 0.6
+        : forehead.px;
+
+      // ── Y: hairline placement ─────────────────────────────────────────────
+      // faceHeightPx = landmark10 → chin distance (full face including hair).
+      // eyebrowPy = Y of the eyebrow ridge (larger = lower on screen).
+      // lm10py    = Y of landmark 10, top of forehead mesh (smaller = higher).
+      //
+      // The forehead span in pixels = eyebrowPy - lm10py.
+      // The hairline sits at the TOP of the forehead — close to lm10py.
+      // We want the pendant join at 85-90% of the way from eyebrow UP to lm10.
+      // That places it right where hair starts growing, for every face shape.
+      const foreheadSpanActualPx = Math.max(10, eyebrowPy - lm10py);
+
+      // Primary: 88% of the way from eyebrow to landmark 10 = hairline
+      const anatomicalHairlinePy = eyebrowPy - foreheadSpanActualPx * 0.88;
+
+      const hairlineMult = estimatedHairline.hairlineMult ?? 1.02;
+      const scanConfident = hairlineMult > 1.08;
+      const scanHairlinePy = estimatedHairline.py;
+
+      // Pixel scan gives a value above/at lm10 (smaller py).
+      // Only use it if it falls between lm10 and the anatomical hairline
+      // — i.e., it found the edge inside the expected forehead band.
+      let hairlinePy = anatomicalHairlinePy;
+      if (scanConfident && scanHairlinePy >= lm10py && scanHairlinePy <= eyebrowPy) {
+        // Blend 50/50 — scan refines anatomy, anatomy keeps scan honest
+        hairlinePy = scanHairlinePy * 0.5 + anatomicalHairlinePy * 0.5;
+      }
+
+      // Hard clamps: must stay inside the forehead band
+      hairlinePy = Math.max(hairlinePy, lm10py);                        // not above lm10
+      hairlinePy = Math.min(hairlinePy, eyebrowPy - foreheadSpanActualPx * 0.15); // not on eyebrows
+
+      tikkaPy = hairlinePy;
+
+      // X: blend midline with hairline X for parting alignment
+      if (scanConfident) {
+        tikkaPx = tikkaPx * 0.5 + estimatedHairline.px * 0.5;
+      }
+
+      // ── Scale ─────────────────────────────────────────────────────────────
+      // Pendant width proportionate to forehead width.
+      const foreheadWidthUnit = (foreheadWidthPx / REF_STAGE_W) * 100;
+      tikkaScale = clamp(foreheadWidthUnit / 32, 0.22, 1.45);
+
+      // ── Chain length ──────────────────────────────────────────────────────
+      // Chain runs from tikkaPy upward to the crown.
+      // The chain covers: (tikkaPy - lm10py) below lm10 + browTo10Px above lm10.
+      const pendantH = Math.max(14, 52 * tikkaScale);
+      const belowLm10Px = Math.max(0, tikkaPy - lm10py);
+      const chainReachPx =
+        (browTo10Px + belowLm10Px) *
+        (1 - clamp(pitchOffset * 0.85, -0.32, 0.32));
+      chainLengthPx = chainReachPx * 0.88;
+      chainFlexPct = Math.round(
+        clamp((chainLengthPx / pendantH) * 100, 88, 200)
+      );
+    } else {
+      // No forehead mesh fallback — place tikka 30% of face height above glabella.
+      const glabellaFallback = landmarks[9]
+        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+        : null;
+      tikkaPx = forehead.px;
+      tikkaPy = glabellaFallback
+        ? glabellaFallback.py - faceHeightPx * 0.30
+        : forehead.py + uyPx * faceHeightPx * 0.04;
+    }
+
+    return {
+      trackedLabel: 'Forehead Landmark Active',
+      anchors: [
+        {
+          key: 'maang-tikka',
+          x: clamp(toPctX(tikkaPx), 6, 94),
+          y: clamp(toPctY(tikkaPy), 4, 92),
+          scale: tikkaScale,
+          chainFlexPct,
+          chainLengthPx,
+          foreheadMetrics: metrics,
+          ambientLight: tikkaAmbient,
+          rotation: roll,
+          rotateX: clamp(7 + pitchDeg * 0.55, 2, 18),
+          rotateY: clamp(yawDeg * 0.85, -26, 26),
+          opacity: 1,
+        },
+      ],
+    };
+  }
+
+  // Face-only fallback for necklace when shoulders are outside camera frame:
+  // Anchor horizontally to neck-axis midpoint (cheek center) rather than swinging chin tip.
+  const catLower = category.toLowerCase();
+  const isLong = catLower.includes('haram') || catLower.includes('dollar');
+  const isChoker = catLower.includes('choker');
+  const neckDrop = isLong ? 0.45 : isChoker ? 0.30 : 0.40;
+  const effTurnShift =
+    Math.abs(yawOffset) > 0.09
+      ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neutralWidthPx * 0.28
+      : 0;
+  const neckCenterPx = (leftCheek.px + rightCheek.px) * 0.5 + effTurnShift;
+  const faceJawContour = buildFaceJawContour(landmarks, {
+    mediaW,
+    mediaH,
+    boxW: safeBoxW,
+    boxH: safeBoxH,
+    mirrored,
+  });
+  return {
+    trackedLabel: 'Neckline Landmark Active',
+    anchors: [
+      {
+        key: 'necklace',
+        x: clamp(toPctX(neckCenterPx), 6, 94),
+        y: clamp(toPctY(chin.py + faceHeightPx * neckDrop), 8, 92),
+        scale: clamp(faceScaleUnit / 19.0, 0.3, 2.25),
+        neckWidthPct: clamp(
+          toPctX(neutralWidthPx * (0.94 - Math.min(0.16, Math.max(0, Math.abs(yawOffset) - 0.09) * 0.35))),
+          10,
+          64
+        ),
+        rotation: 0,
+        rotateX: 6,
+        rotateY: clamp(yawOffset * 44, -24, 24),
+        yawOffset,
+        faceJawContour,
+      },
+    ],
+  };
+}
+
+/**
+ * Computes full 3D pose, accurate finger diameter (blending phalanx length,
+ * knuckle spacing, and pixel-level edge/crease detection), dorsal normal,
+ * and next-phalanx axis for realistic 3D ring wrapping & dual-segment occlusion.
+ */
+export function computeRing3DPose(
+  landmarks,
+  {
+    fingerId = 'ring',
+    handedness = null,
+    mediaEl = null,
+    mediaW = 1280,
+    mediaH = 720,
+    boxW = 1280,
+    boxH = 720,
+    mirrored = false,
+  } = {}
+) {
+  if (!landmarks || landmarks.length < 21) return null;
+
+  const finger =
+    FINGER_OPTIONS.find((f) => f.id === fingerId) || FINGER_OPTIONS[0];
+
+  const to3D = (idx) => {
+    const pt = landmarks[idx];
+    const mapped = mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored);
+    return {
+      px: mapped.px,
+      py: mapped.py,
+      xPct: mapped.x,
+      yPct: mapped.y,
+      tx: mapped.px - boxW / 2,
+      ty: -(mapped.py - boxH / 2),
+      tz: -(pt.z || 0) * mapped.scaleFactor,
+      scaleFactor: mapped.scaleFactor,
+    };
+  };
+
+  const wrist = to3D(0);
+  const indexMcp = to3D(5);
+  const pinkyMcp = to3D(17);
+  const mcp = to3D(finger.mcp);
+  const pip = to3D(finger.pip);
+  const dip = to3D(finger.dip);
+  const adjMcp = to3D(finger.adjacent);
+
+  // Proximal phalanx ring seat (~46% from MCP toward PIP, cleanly above webbing & palmar crease)
+  const tPos = fingerId === 'thumb' ? 0.50 : 0.46;
+  const centerPx = mcp.px * (1 - tPos) + pip.px * tPos;
+  const centerPy = mcp.py * (1 - tPos) + pip.py * tPos;
+  const centerTx = mcp.tx * (1 - tPos) + pip.tx * tPos;
+  const centerTy = mcp.ty * (1 - tPos) + pip.ty * tPos;
+
+  const axis3D = normalize3({
+    x: pip.tx - mcp.tx,
+    y: pip.ty - mcp.ty,
+    z: pip.tz - mcp.tz,
+  });
+
+  const nextAxis3D = normalize3({
+    x: dip.tx - pip.tx,
+    y: dip.ty - pip.ty,
+    z: dip.tz - pip.tz,
+  });
+
+  const fingerLengthPx = Math.max(
+    18,
+    Math.hypot(pip.px - mcp.px, pip.py - mcp.py)
+  );
+  const phalanxLength3D = Math.max(
+    18,
+    Math.hypot(pip.tx - mcp.tx, pip.ty - mcp.ty, pip.tz - mcp.tz)
+  );
+  const adjDistPx = Math.max(
+    12,
+    Math.hypot(adjMcp.px - mcp.px, adjMcp.py - mcp.py)
+  );
+
+  // Anatomical width combines phalanx length (invariant to finger spread) & knuckle span
+  const estFromLen = phalanxLength3D * finger.lengthRatio;
+  const estFromAdj = adjDistPx * finger.adjRatio;
+  let fingerWidthPx = clamp(
+    Math.min(estFromAdj * 1.12, Math.max(estFromLen, estFromAdj * 0.94)),
+    14,
+    boxW * 0.25
+  );
+
+  // Real-time perpendicular skin-edge & inter-finger crease refinement + ambient light match
+  let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+  if (mediaEl) {
+    const dir2DLen = Math.hypot(pip.px - mcp.px, pip.py - mcp.py) || 1;
+    const perpPxX = -(pip.py - mcp.py) / dir2DLen;
+    const perpPxY = (pip.px - mcp.px) / dir2DLen;
+    const sampled = sampleFingerWidthAndLight(
+      mediaEl,
+      centerPx,
+      centerPy,
+      perpPxX,
+      perpPxY,
+      fingerWidthPx,
+      { mediaW, mediaH, boxW, boxH, mirrored }
+    );
+    if (sampled) {
+      fingerWidthPx = clamp(
+        fingerWidthPx * 0.32 + sampled.widthPx * 0.68,
+        12,
+        boxW * 0.22
+      );
+      ambient = sampled.ambient;
+    } else {
+      fingerWidthPx = clamp(fingerWidthPx * 1.06, 14, boxW * 0.24);
+    }
+  }
+
+  // Compute palm/dorsal normal vector in 3D space
+  const vIndex = {
+    x: indexMcp.tx - wrist.tx,
+    y: indexMcp.ty - wrist.ty,
+    z: indexMcp.tz - wrist.tz,
+  };
+  const vPinky = {
+    x: pinkyMcp.tx - wrist.tx,
+    y: pinkyMcp.ty - wrist.ty,
+    z: pinkyMcp.tz - wrist.tz,
+  };
+  let dorsalNormal = normalize3(cross3(vIndex, vPinky));
+
+  if (handedness) {
+    const baseSign = handedness === 'Right' ? -1 : 1;
+    const mirrorSign = mirrored ? -1 : 1;
+    const sign = baseSign * mirrorSign;
+    dorsalNormal = {
+      x: dorsalNormal.x * sign,
+      y: dorsalNormal.y * sign,
+      z: dorsalNormal.z * sign,
+    };
+  } else if (dorsalNormal.z < 0) {
+    dorsalNormal = {
+      x: -dorsalNormal.x,
+      y: -dorsalNormal.y,
+      z: -dorsalNormal.z,
+    };
+  }
+
+  // Make dorsalNormal orthogonal to axis3D
+  const dot =
+    dorsalNormal.x * axis3D.x +
+    dorsalNormal.y * axis3D.y +
+    dorsalNormal.z * axis3D.z;
+  const orthoDorsal = normalize3({
+    x: dorsalNormal.x - dot * axis3D.x,
+    y: dorsalNormal.y - dot * axis3D.y,
+    z: dorsalNormal.z - dot * axis3D.z,
+  });
+
+  const angleDeg =
+    (Math.atan2(pip.py - mcp.py, pip.px - mcp.px) * 180) / Math.PI + 90;
+
+  return {
+    fingerId: finger.id,
+    fingerLabel: finger.label,
+    trackedLabel: `${finger.label} Finger 3D Fit Active`,
+    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
+    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    centerTx,
+    centerTy,
+    // Keep anchor at z=0 so PerspectiveCamera maps (centerTx, centerTy) directly to (centerPx, centerPy)
+    centerTz: 0,
+    fingerRadiusPx: fingerWidthPx * 0.5,
+    fingerLengthPx,
+    axis3D,
+    nextAxis3D,
+    dorsalNormal: orthoDorsal,
+    angleDeg,
+    handedness: handedness || 'Auto',
+    ambient,
+  };
+}
+
+export function smoothRingPose(prev, next) {
+  if (!prev || prev.fingerId !== next.fingerId) return next;
+  // Tighter real-time lock: only smooth micro-jitter when stationary, lock tightly on movement
+  const movePx = Math.hypot(
+    next.centerTx - prev.centerTx,
+    next.centerTy - prev.centerTy
+  );
+  const alpha = movePx > 10 ? 0.90 : movePx > 2.5 ? 0.68 : 0.38;
+  const rotAlpha = Math.min(0.92, alpha + 0.1);
+  const lerp = (a, b, t = alpha) => a + (b - a) * t;
+  return {
+    ...next,
+    xPct: lerp(prev.xPct, next.xPct),
+    yPct: lerp(prev.yPct, next.yPct),
+    centerTx: lerp(prev.centerTx, next.centerTx),
+    centerTy: lerp(prev.centerTy, next.centerTy),
+    centerTz: 0,
+    fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.42),
+    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx, 0.48),
+    axis3D: normalize3({
+      x: lerp(prev.axis3D.x, next.axis3D.x, rotAlpha),
+      y: lerp(prev.axis3D.y, next.axis3D.y, rotAlpha),
+      z: lerp(prev.axis3D.z, next.axis3D.z, rotAlpha),
+    }),
+    nextAxis3D: normalize3({
+      x: lerp(prev.nextAxis3D.x, next.nextAxis3D.x, rotAlpha),
+      y: lerp(prev.nextAxis3D.y, next.nextAxis3D.y, rotAlpha),
+      z: lerp(prev.nextAxis3D.z, next.nextAxis3D.z, rotAlpha),
+    }),
+    dorsalNormal: normalize3({
+      x: lerp(prev.dorsalNormal.x, next.dorsalNormal.x, rotAlpha),
+      y: lerp(prev.dorsalNormal.y, next.dorsalNormal.y, rotAlpha),
+      z: lerp(prev.dorsalNormal.z, next.dorsalNormal.z, rotAlpha),
+    }),
+    ambient: {
+      r: lerp(prev.ambient.r, next.ambient.r, 0.35),
+      g: lerp(prev.ambient.g, next.ambient.g, 0.35),
+      b: lerp(prev.ambient.b, next.ambient.b, 0.35),
+      luminance: lerp(prev.ambient.luminance, next.ambient.luminance, 0.35),
+    },
+  };
+}
+
+/**
+ * Computes full 3D wrist pose, width (palm-span estimate refined with perpendicular
+ * skin-edge detection), wrist axis, and dorsal normal so bracelets wrap around the
+ * wrist in 3D and react identically to rings when turning the hand/wrist.
+ */
+export function computeBracelet3DPose(
+  landmarks,
+  {
+    handedness = null,
+    mediaEl = null,
+    mediaW = 1280,
+    mediaH = 720,
+    boxW = 1280,
+    boxH = 720,
+    mirrored = false,
+  } = {}
+) {
+  if (!landmarks || landmarks.length < 21) return null;
+
+  const to3D = (idx) => {
+    const pt = landmarks[idx];
+    const mapped = mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored);
+    return {
+      px: mapped.px,
+      py: mapped.py,
+      xPct: mapped.x,
+      yPct: mapped.y,
+      tx: mapped.px - boxW / 2,
+      ty: -(mapped.py - boxH / 2),
+      tz: -(pt.z || 0) * mapped.scaleFactor,
+      scaleFactor: mapped.scaleFactor,
+    };
+  };
+
+  const wrist = to3D(0);
+  const indexMcp = to3D(5);
+  const middleMcp = to3D(9);
+  const pinkyMcp = to3D(17);
+
+  const axisVec = {
+    x: middleMcp.tx - wrist.tx,
+    y: middleMcp.ty - wrist.ty,
+    z: middleMcp.tz - wrist.tz,
+  };
+  const axis3D = normalize3(axisVec);
+
+  const palmLen2D = Math.max(
+    18,
+    Math.hypot(middleMcp.px - wrist.px, middleMcp.py - wrist.py)
+  );
+  const dir2DX = (middleMcp.px - wrist.px) / palmLen2D;
+  const dir2DY = (middleMcp.py - wrist.py) / palmLen2D;
+
+  // Seat bracelet snugly on the wrist bone (just proximal to the wrist crease)
+  const wristOffsetPx = palmLen2D * 0.22;
+  let centerPx = wrist.px - dir2DX * wristOffsetPx;
+  let centerPy = wrist.py - dir2DY * wristOffsetPx;
+
+  // Use 3D palm span + rotation-invariant palm length so turning the wrist sideways
+  // (90° side profile) never collapses wristWidthPx — the 3D oval narrows naturally in perspective.
+  const palmSpan3D = Math.hypot(
+    indexMcp.tx - pinkyMcp.tx,
+    indexMcp.ty - pinkyMcp.ty,
+    indexMcp.tz - pinkyMcp.tz
+  );
+  const palmLen3D = Math.max(
+    18,
+    Math.hypot(
+      middleMcp.tx - wrist.tx,
+      middleMcp.ty - wrist.ty,
+      middleMcp.tz - wrist.tz
+    )
+  );
+  const estFromSpan = palmSpan3D * 0.88;
+  const estFromLen = palmLen3D * 0.62;
+  let wristWidthPx = clamp(
+    Math.max(estFromLen * 0.86, estFromSpan * 0.55 + estFromLen * 0.45),
+    24,
+    boxW * 0.34
+  );
+
+  // Check how front-facing vs side-facing the palm is so side-profile skin sampling
+  // doesn't shrink the 3D bracelet's physical circumference.
+  const palmSpan2D = Math.hypot(indexMcp.px - pinkyMcp.px, indexMcp.py - pinkyMcp.py);
+  const facingFactor = clamp(palmSpan2D / Math.max(1, palmSpan3D), 0, 1);
+
+  let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+  if (mediaEl) {
+    const perpPxX = -dir2DY;
+    const perpPxY = dir2DX;
+    const sampled = sampleFingerWidthAndLight(
+      mediaEl,
+      centerPx,
+      centerPy,
+      perpPxX,
+      perpPxY,
+      wristWidthPx * (0.68 + 0.32 * facingFactor),
+      { mediaW, mediaH, boxW, boxH, mirrored }
+    );
+    if (sampled) {
+      // Only blend sampled width strongly when hand faces front/back; trust 3D anatomy at side profile
+      const sampleWeight = 0.25 + 0.45 * facingFactor;
+      const adjustedSample =
+        facingFactor > 0.45 ? sampled.widthPx : wristWidthPx;
+      wristWidthPx = clamp(
+        wristWidthPx * (1 - sampleWeight) + adjustedSample * sampleWeight,
+        22,
+        Math.min(boxW * 0.34, palmLen3D * 0.86)
+      );
+      // Recenter directly between detected left & right wrist skin boundaries
+      if (sampled.centerShiftPx) {
+        centerPx += perpPxX * sampled.centerShiftPx * 0.60;
+        centerPy += perpPxY * sampled.centerShiftPx * 0.60;
+      }
+      ambient = sampled.ambient;
+    }
+  }
+  const centerTx = centerPx - boxW / 2;
+  const centerTy = -(centerPy - boxH / 2);
+
+  // Same dorsal/palm normal sign convention as computeRing3DPose (verified live on Chrome)
+  const vIndex = {
+    x: indexMcp.tx - wrist.tx,
+    y: indexMcp.ty - wrist.ty,
+    z: indexMcp.tz - wrist.tz,
+  };
+  const vPinky = {
+    x: pinkyMcp.tx - wrist.tx,
+    y: pinkyMcp.ty - wrist.ty,
+    z: pinkyMcp.tz - wrist.tz,
+  };
+  let dorsalNormal = normalize3(cross3(vIndex, vPinky));
+
+  if (handedness) {
+    const baseSign = handedness === 'Right' ? -1 : 1;
+    const mirrorSign = mirrored ? -1 : 1;
+    const sign = baseSign * mirrorSign;
+    dorsalNormal = {
+      x: dorsalNormal.x * sign,
+      y: dorsalNormal.y * sign,
+      z: dorsalNormal.z * sign,
+    };
+  } else if (dorsalNormal.z < 0) {
+    dorsalNormal = {
+      x: -dorsalNormal.x,
+      y: -dorsalNormal.y,
+      z: -dorsalNormal.z,
+    };
+  }
+
+  const dot =
+    dorsalNormal.x * axis3D.x +
+    dorsalNormal.y * axis3D.y +
+    dorsalNormal.z * axis3D.z;
+  const orthoDorsal = normalize3({
+    x: dorsalNormal.x - dot * axis3D.x,
+    y: dorsalNormal.y - dot * axis3D.y,
+    z: dorsalNormal.z - dot * axis3D.z,
+  });
+
+  const angleDeg =
+    (Math.atan2(middleMcp.py - wrist.py, middleMcp.px - wrist.px) * 180) /
+      Math.PI +
+    90;
+  const yawDeg = (Math.atan2(orthoDorsal.x, orthoDorsal.z) * 180) / Math.PI;
+  const absYaw = Math.abs(yawDeg);
+  const sideLabel =
+    absYaw < 38
+      ? 'Front'
+      : absYaw > 142
+      ? 'Back'
+      : yawDeg > 0
+      ? 'Right Side'
+      : 'Left Side';
+
+  return {
+    zone: 'bracelet',
+    trackedLabel: `Wrist 3D · ${sideLabel} (${Math.round(wristWidthPx)}px)`,
+    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
+    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    centerTx,
+    centerTy,
+    centerTz: 0,
+    wristWidthPx: Math.round(wristWidthPx),
+    wristYawDeg: yawDeg,
+    fingerRadiusPx: wristWidthPx * 0.5,
+    fingerLengthPx: palmLen2D * 1.4,
+    axis3D,
+    nextAxis3D: null,
+    dorsalNormal: orthoDorsal,
+    angleDeg,
+    handedness: handedness || 'Auto',
+    ambient,
+  };
+}
+
+/**
+ * Fallback 3D wrist pose from PoseLandmarker (elbow -> wrist) when HandLandmarker
+ * cannot see open fingers (e.g. side arm or closed fist).
+ */
+export function computePoseBracelet3DPose(
+  poseLandmarks,
+  { mediaEl = null, mediaW = 1280, mediaH = 720, boxW = 1280, boxH = 720, mirrored = false } = {}
+) {
+  if (!poseLandmarks || poseLandmarks.length < 17) return null;
+  const pairs = [
+    { elbow: poseLandmarks[13], wrist: poseLandmarks[15] },
+    { elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
+  ];
+  const visible = pairs
+    .filter((p) => isPoseLandmarkVisible(p.wrist))
+    .sort((a, b) => (b.wrist.visibility ?? 1) - (a.wrist.visibility ?? 1));
+  if (visible.length === 0) return null;
+
+  const chosen = visible[0];
+  const wPt = mapPointToBox(chosen.wrist, mediaW, mediaH, boxW, boxH, mirrored);
+  const ePt = isPoseLandmarkVisible(chosen.elbow)
+    ? mapPointToBox(chosen.elbow, mediaW, mediaH, boxW, boxH, mirrored)
+    : { px: wPt.px, py: wPt.py + 80, scaleFactor: wPt.scaleFactor };
+
+  const forearmPx = Math.max(40, Math.hypot(wPt.px - ePt.px, wPt.py - ePt.py));
+  const dir2DX = (wPt.px - ePt.px) / forearmPx;
+  const dir2DY = (wPt.py - ePt.py) / forearmPx;
+  const centerPx = wPt.px - dir2DX * forearmPx * 0.06;
+  const centerPy = wPt.py - dir2DY * forearmPx * 0.06;
+
+  const axis3D = normalize3({
+    x: wPt.px - ePt.px,
+    y: -(wPt.py - ePt.py),
+    z: -((chosen.wrist.z || 0) - (chosen.elbow?.z || 0)) * (wPt.scaleFactor || 1),
+  });
+
+  // Construct dorsal normal facing camera orthogonal to forearm axis
+  const camFwd = { x: 0, y: 0, z: 1 };
+  const dot = camFwd.x * axis3D.x + camFwd.y * axis3D.y + camFwd.z * axis3D.z;
+  const dorsalNormal = normalize3({
+    x: camFwd.x - dot * axis3D.x,
+    y: camFwd.y - dot * axis3D.y,
+    z: camFwd.z - dot * axis3D.z,
+  });
+
+  let wristWidthPx = clamp(forearmPx * 0.28, 24, boxW * 0.30);
+  let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+  if (mediaEl) {
+    const sampled = sampleFingerWidthAndLight(
+      mediaEl,
+      centerPx,
+      centerPy,
+      -dir2DY,
+      dir2DX,
+      wristWidthPx,
+      { mediaW, mediaH, boxW, boxH, mirrored }
+    );
+    if (sampled) {
+      wristWidthPx = clamp(wristWidthPx * 0.45 + sampled.widthPx * 0.55, 22, boxW * 0.32);
+      ambient = sampled.ambient;
+    }
+  }
+
+  return {
+    zone: 'bracelet',
+    trackedLabel: `Body Wrist 3D (${Math.round(wristWidthPx)}px)`,
+    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
+    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    centerTx: centerPx - boxW / 2,
+    centerTy: -(centerPy - boxH / 2),
+    centerTz: 0,
+    wristWidthPx: Math.round(wristWidthPx),
+    fingerRadiusPx: wristWidthPx * 0.5,
+    fingerLengthPx: forearmPx * 0.6,
+    axis3D,
+    nextAxis3D: null,
+    dorsalNormal,
+    angleDeg: (Math.atan2(dir2DY, dir2DX) * 180) / Math.PI + 90,
+    handedness: 'Body',
+    ambient,
+  };
+}
+
+function slerp3(a, b, t) {
+  const na = normalize3(a);
+  const nb = normalize3(b);
+  const dot = clamp(na.x * nb.x + na.y * nb.y + na.z * nb.z, -1, 1);
+  // Great-circle spherical interpolation avoids collapsing through (0,0,0) on 180° wrist flips
+  if (dot > 0.9995) {
+    return normalize3({
+      x: na.x + (nb.x - na.x) * t,
+      y: na.y + (nb.y - na.y) * t,
+      z: na.z + (nb.z - na.z) * t,
+    });
+  }
+  if (dot < -0.995) {
+    // Pick an orthogonal tangent axis so 180° flips rotate smoothly around the wrist
+    const ortho = Math.abs(na.x) < 0.8 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+    const perp = normalize3(cross3(na, ortho));
+    const angle = Math.PI * t;
+    return normalize3({
+      x: na.x * Math.cos(angle) + perp.x * Math.sin(angle),
+      y: na.y * Math.cos(angle) + perp.y * Math.sin(angle),
+      z: na.z * Math.cos(angle) + perp.z * Math.sin(angle),
+    });
+  }
+  const theta = Math.acos(dot);
+  const sinTheta = Math.sin(theta);
+  const wA = Math.sin((1 - t) * theta) / sinTheta;
+  const wB = Math.sin(t * theta) / sinTheta;
+  return normalize3({
+    x: na.x * wA + nb.x * wB,
+    y: na.y * wA + nb.y * wB,
+    z: na.z * wA + nb.z * wB,
+  });
+}
+
+export function smoothBraceletPose(prev, next) {
+  if (!prev) return next;
+  const movePx = Math.hypot(
+    next.centerTx - prev.centerTx,
+    next.centerTy - prev.centerTy
+  );
+  const alpha = movePx > 12 ? 0.88 : movePx > 3 ? 0.64 : 0.36;
+  const normalDot = clamp(
+    prev.dorsalNormal.x * next.dorsalNormal.x +
+      prev.dorsalNormal.y * next.dorsalNormal.y +
+      prev.dorsalNormal.z * next.dorsalNormal.z,
+    -1,
+    1
+  );
+  // Respond faster during active wrist twists so side profiles & palm flips feel instantaneous
+  const rotDelta = Math.acos(normalDot);
+  const rotAlpha = rotDelta > 0.35 ? 0.78 : Math.min(0.90, alpha + 0.14);
+  const lerp = (a, b, t = alpha) => a + (b - a) * t;
+  const smoothedDorsal = slerp3(prev.dorsalNormal, next.dorsalNormal, rotAlpha);
+  const yawDeg = (Math.atan2(smoothedDorsal.x, smoothedDorsal.z) * 180) / Math.PI;
+  const absYaw = Math.abs(yawDeg);
+  const sideLabel =
+    absYaw < 38
+      ? 'Front'
+      : absYaw > 142
+      ? 'Back'
+      : yawDeg > 0
+      ? 'Right Side'
+      : 'Left Side';
+  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.32) * 2);
+
+  return {
+    ...next,
+    trackedLabel: `Wrist 3D · ${sideLabel} (${wristWidthPx}px)`,
+    xPct: lerp(prev.xPct, next.xPct),
+    yPct: lerp(prev.yPct, next.yPct),
+    centerTx: lerp(prev.centerTx, next.centerTx),
+    centerTy: lerp(prev.centerTy, next.centerTy),
+    centerTz: 0,
+    wristWidthPx,
+    wristYawDeg: yawDeg,
+    fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.32),
+    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx, 0.40),
+    axis3D: slerp3(prev.axis3D, next.axis3D, rotAlpha),
+    nextAxis3D: null,
+    dorsalNormal: smoothedDorsal,
+    ambient: {
+      r: lerp(prev.ambient.r, next.ambient.r, 0.35),
+      g: lerp(prev.ambient.g, next.ambient.g, 0.35),
+      b: lerp(prev.ambient.b, next.ambient.b, 0.35),
+      luminance: lerp(prev.ambient.luminance, next.ambient.luminance, 0.35),
+    },
+  };
+}
+
+export function computeHandAnchors(
+  landmarks,
+  zone,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!landmarks || landmarks.length < 21) return null;
+
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const toBox = (idx) =>
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
+
+  const wrist = toBox(0);
+  const indexMcp = toBox(5);
+  const middleMcp = toBox(9);
+  const ringMcp = toBox(13);
+  const ringPip = toBox(14);
+  const pinkyMcp = toBox(17);
+
+  if (zone === 'ring') {
+    const knuckleSpanPx = Math.max(18, pxDist(middleMcp, ringMcp));
+    const knuckleUnit = (knuckleSpanPx / REF_STAGE_W) * 100;
+    const fx = ringPip.px - ringMcp.px;
+    const fy = ringPip.py - ringMcp.py;
+    const angle = (Math.atan2(fy, fx) * 180) / Math.PI + 90;
+    return {
+      trackedLabel: 'Ring Finger Landmark Active',
+      anchors: [
+        {
+          key: 'ring',
+          x: clamp(ringMcp.x * 0.56 + ringPip.x * 0.44, 6, 94),
+          y: clamp(ringMcp.y * 0.56 + ringPip.y * 0.44, 6, 94),
+          scale: clamp(knuckleUnit / 4.2, 0.25, 1.35),
+          rotation: angle,
+        },
+      ],
+    };
+  }
+
+  const palmSpanPx = Math.max(28, pxDist(indexMcp, pinkyMcp));
+  const palmUnit = (palmSpanPx / REF_STAGE_W) * 100;
+  const wxPx = middleMcp.px - wrist.px;
+  const wyPx = middleMcp.py - wrist.py;
+  const angle = (Math.atan2(wyPx, wxPx) * 180) / Math.PI + 90;
+  return {
+    trackedLabel: 'Wrist Landmark Active',
+    anchors: [
+      {
+        key: 'bracelet',
+        x: clamp(((wrist.px - wxPx * 0.14) / safeBoxW) * 100, 6, 94),
+        y: clamp(((wrist.py - wyPx * 0.14) / safeBoxH) * 100, 6, 94),
+        scale: clamp(palmUnit / 10, 0.28, 1.65),
+        rotation: angle,
+      },
+    ],
+  };
+}
+
+export function smoothAnchors(prevAnchors, nextAnchors) {
+  if (!prevAnchors || prevAnchors.length !== nextAnchors.length) {
+    return nextAnchors;
+  }
+  return nextAnchors.map((next, idx) => {
+    const prev = prevAnchors[idx];
+    if (!prev || prev.key !== next.key) return next;
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const movePct = Math.hypot(dx, dy);
+    const isNecklace = next.key === 'necklace';
+    const scaleDelta = Math.abs((next.scale ?? 1) - (prev.scale ?? 1));
+    const prevBaseRot = prev.baseRotation ?? prev.rotation ?? 0;
+    const nextBaseRot = next.rotation ?? 0;
+    const rotDelta = Math.abs(nextBaseRot - prevBaseRot);
+
+    let smoothedAmbient = next.ambientLight || null;
+    if (prev.ambientLight && next.ambientLight) {
+      smoothedAmbient = {
+        brightness:
+          prev.ambientLight.brightness +
+          (next.ambientLight.brightness - prev.ambientLight.brightness) * 0.1,
+        contrast: next.ambientLight.contrast,
+        saturate:
+          prev.ambientLight.saturate +
+          (next.ambientLight.saturate - prev.ambientLight.saturate) * 0.1,
+        shadowOffsetX:
+          prev.ambientLight.shadowOffsetX +
+          (next.ambientLight.shadowOffsetX - prev.ambientLight.shadowOffsetX) * 0.1,
+      };
+    }
+
+    // Necklaces sit on collarbone/torso landmarks that naturally have more noise than face mesh:
+    // lock pixel-steady within deadband when stationary, and glide smoothly when moving or turning head.
+    if (isNecklace) {
+      const prevYaw = prev.yawOffset ?? 0;
+      const nextYaw = next.yawOffset ?? prevYaw;
+      const smoothedYaw = prevYaw + (nextYaw - prevYaw) * 0.32;
+      const prevRy = prev.rotateY ?? 0;
+      const nextRy = next.rotateY ?? prevRy;
+      const smoothedRy = prevRy + (nextRy - prevRy) * 0.32;
+      const nextJaw = next.faceJawContour || prev.faceJawContour || null;
+
+      if (movePct < 0.55 && rotDelta < 2.0 && scaleDelta < 0.035) {
+        return {
+          ...prev,
+          opacity: next.opacity ?? prev.opacity ?? 1,
+          yawOffset: smoothedYaw,
+          rotateY: smoothedRy,
+          faceJawContour: nextJaw,
+          ambientLight: smoothedAmbient,
+        };
+      }
+      const nAlpha =
+        movePct > 18.0
+          ? 1
+          : movePct > 8.0
+          ? 0.45
+          : movePct > 2.8
+          ? 0.24
+          : movePct > 1.2
+          ? 0.14
+          : 0.08;
+      const nScaleAlpha =
+        movePct > 18.0 ? 1 : scaleDelta < 0.028 ? 0 : Math.min(0.16, nAlpha * 0.7);
+      const nRotAlpha =
+        movePct > 18.0 ? 1 : rotDelta < 1.8 ? 0 : Math.min(0.14, nAlpha);
+      const nBaseRot = prevBaseRot + (nextBaseRot - prevBaseRot) * nRotAlpha;
+      const prevRx = prev.rotateX ?? 0;
+      const nextRx = next.rotateX ?? 0;
+      return {
+        ...next,
+        x: prev.x + dx * nAlpha,
+        y: prev.y + dy * nAlpha,
+        scale: prev.scale + (next.scale - prev.scale) * nScaleAlpha,
+        baseRotation: nBaseRot,
+        swingAngle: 0,
+        rotation: nBaseRot,
+        rotateX: prevRx + (nextRx - prevRx) * 0.1,
+        rotateY: smoothedRy,
+        yawOffset: smoothedYaw,
+        faceJawContour: nextJaw,
+        ambientLight: smoothedAmbient,
+      };
+    }
+
+    // Deadband + velocity-adaptive EMA: locks rock-steady against webcam micro-jitter while
+    // catching up smoothly on deliberate head movement and snapping instantly for new faces.
+    const alpha =
+      movePct > 8.0
+        ? 1
+        : movePct > 2.2
+        ? 0.72
+        : movePct > 0.65
+        ? 0.36
+        : movePct > 0.18
+        ? 0.14
+        : 0.04;
+    const scaleAlpha = movePct > 8.0 ? 1 : Math.min(0.24, alpha * 0.75);
+    const rotAlpha =
+      movePct > 8.0 ? 1 : rotDelta < 0.8 ? 0.08 : Math.min(0.28, alpha);
+    const baseRotation = prevBaseRot + (nextBaseRot - prevBaseRot) * rotAlpha;
+
+    // Damped pendulum swing for hanging earrings responding naturally to real head motion
+    const isEar = next.key === 'ear-left' || next.key === 'ear-right';
+    let swingAngle = 0;
+    if (isEar) {
+      const targetSwing = Math.abs(dx) > 0.35 ? clamp(-dx * 3.4, -15, 15) : 0;
+      swingAngle = (prev.swingAngle || 0) * 0.74 + targetSwing * 0.26;
+    }
+
+    const prevRx = prev.rotateX ?? 0;
+    const nextRx = next.rotateX ?? 0;
+    const prevRy = prev.rotateY ?? 0;
+    const nextRy = next.rotateY ?? 0;
+
+    return {
+      ...next,
+      x: prev.x + dx * alpha,
+      y: prev.y + dy * alpha,
+      scale: prev.scale + (next.scale - prev.scale) * scaleAlpha,
+      baseRotation,
+      swingAngle,
+      rotation: baseRotation + swingAngle,
+      rotateX: prevRx + (nextRx - prevRx) * rotAlpha,
+      rotateY: prevRy + (nextRy - prevRy) * rotAlpha,
+      ambientLight: smoothedAmbient,
+    };
+  });
+}
