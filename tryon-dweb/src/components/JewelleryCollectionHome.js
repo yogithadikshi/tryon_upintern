@@ -39,6 +39,7 @@ export default function JewelleryCollectionHome({
 }) {
   const [detailPiece, setDetailPiece] = useState(null);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [brokenDetailImageKeys, setBrokenDetailImageKeys] = useState({});
   const [introState, setIntroState] = useState(
     skipOpeningOnMount ? 'dismissed' : 'visible'
   ); // 'visible' | 'sliding-up' | 'dismissed'
@@ -191,10 +192,20 @@ export default function JewelleryCollectionHome({
     return [];
   }, [detailPiece]);
 
+  const getDetailImageKey = (img, idx) =>
+    String(img?.imageId ?? img?.imagePath ?? idx);
+
+  const markDetailImageBroken = (key) => {
+    setBrokenDetailImageKeys((prev) =>
+      prev[key] ? prev : { ...prev, [key]: true }
+    );
+  };
+
   const openPieceDetails = (piece) => {
     const imgs = Array.isArray(piece?.images) ? piece.images : [];
     const primaryIdx = imgs.findIndex((img) => img.isPrimary);
     setActiveImageIdx(primaryIdx >= 0 ? primaryIdx : 0);
+    setBrokenDetailImageKeys({});
     setDetailPiece(piece);
   };
   const hasActiveFilter =
@@ -570,16 +581,73 @@ export default function JewelleryCollectionHome({
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 py-4 overflow-y-auto">
               {/* Active Image Large Preview */}
               <div className="md:col-span-6 rounded-xl bg-[#050F21] border border-white/10 p-4 flex flex-col items-center justify-center min-h-[240px]">
-                {detailImages[activeImageIdx] ? (
-                  <img
-                    src={resolveImageUrl(detailImages[activeImageIdx].imagePath)}
-                    alt={`${detailPiece.name} preview`}
-                    style={{ filter: 'brightness(1.12) contrast(1.08) saturate(1.10)' }}
-                    className="w-full max-h-[250px] object-contain"
-                  />
-                ) : (
-                  <JewelleryVisual piece={detailPiece} className="w-40 h-40" />
-                )}
+                {(() => {
+                  const activeDetailImage = detailImages[activeImageIdx];
+                  if (!activeDetailImage) {
+                    return <JewelleryVisual piece={detailPiece} className="w-40 h-40" />;
+                  }
+                  const activeImgKey = getDetailImageKey(activeDetailImage, activeImageIdx);
+                  const activeFileName =
+                    (activeDetailImage.imagePath || '').split('/').pop() ||
+                    activeDetailImage.imagePath;
+                  if (brokenDetailImageKeys[activeImgKey]) {
+                    return (
+                      <div
+                        data-testid="detail-main-image-fallback"
+                        className="w-full h-full min-h-[200px] rounded-lg border border-amber-300/25 bg-white/[0.03] px-4 py-6 flex flex-col items-center justify-center text-center gap-2"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          aria-hidden="true"
+                          className="w-10 h-10 text-amber-200/75"
+                        >
+                          <rect
+                            x="3"
+                            y="5"
+                            width="18"
+                            height="14"
+                            rx="2"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                          />
+                          <circle cx="8.5" cy="10" r="1.5" fill="currentColor" />
+                          <path
+                            d="M4.5 17l4.5-4.5 3.5 3.5 2.5-2.5L19.5 18"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M3 3l18 18"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <span className="text-xs font-medium text-amber-200">
+                          Image file missing on server
+                        </span>
+                        {activeFileName && (
+                          <span className="text-[11px] font-mono text-slate-400 break-all max-w-full">
+                            {activeFileName}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <img
+                      key={activeImgKey}
+                      src={resolveImageUrl(activeDetailImage.imagePath)}
+                      alt={`${detailPiece.name} preview`}
+                      onError={() => markDetailImageBroken(activeImgKey)}
+                      style={{ filter: 'brightness(1.12) contrast(1.08) saturate(1.10)' }}
+                      className="w-full max-h-[250px] object-contain"
+                    />
+                  );
+                })()}
               </div>
 
               {/* Full List of All Product Images */}
@@ -596,6 +664,8 @@ export default function JewelleryCollectionHome({
                     <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
                       {detailImages.map((img, idx) => {
                         const isActive = idx === activeImageIdx;
+                        const imgKey = getDetailImageKey(img, idx);
+                        const isThumbBroken = Boolean(brokenDetailImageKeys[imgKey]);
                         const fileName =
                           (img.imagePath || '').split('/').pop() || img.imagePath;
                         return (
@@ -609,11 +679,21 @@ export default function JewelleryCollectionHome({
                                 : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
                             }`}
                           >
-                            <img
-                              src={resolveImageUrl(img.imagePath)}
-                              alt={`${detailPiece.name} #${idx + 1}`}
-                              className="w-12 h-12 rounded-lg bg-[#050F21] object-contain p-1 shrink-0"
-                            />
+                            {isThumbBroken ? (
+                              <span
+                                data-testid={`detail-thumb-fallback-${idx}`}
+                                className="w-12 h-12 rounded-lg bg-[#050F21] border border-amber-300/30 flex items-center justify-center p-1 shrink-0 text-[9px] font-medium leading-tight text-amber-200 text-center"
+                              >
+                                Image missing
+                              </span>
+                            ) : (
+                              <img
+                                src={resolveImageUrl(img.imagePath)}
+                                alt={`${detailPiece.name} #${idx + 1}`}
+                                onError={() => markDetailImageBroken(imgKey)}
+                                className="w-12 h-12 rounded-lg bg-[#050F21] object-contain p-1 shrink-0"
+                              />
+                            )}
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span className="text-xs font-semibold text-white">
