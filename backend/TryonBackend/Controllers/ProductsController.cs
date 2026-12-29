@@ -18,6 +18,9 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
         [FromQuery] string? search,
         [FromQuery] int? genderId,
         [FromQuery] int? categoryId,
+        [FromQuery] decimal? minPrice,
+        [FromQuery] decimal? maxPrice,
+        [FromQuery] string? sortBy,
         [FromQuery] int pageNumber = 1,
         [FromQuery] int pageSize = 10)
     {
@@ -28,6 +31,49 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             {
                 success = false,
                 message = "Page number and page size must be greater than zero"
+            });
+        }
+
+        // Validate price range filters
+        if (minPrice.HasValue && minPrice.Value < 0)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "minPrice cannot be negative"
+            });
+        }
+
+        if (maxPrice.HasValue && maxPrice.Value < 0)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "maxPrice cannot be negative"
+            });
+        }
+
+        if (minPrice.HasValue && maxPrice.HasValue && minPrice.Value > maxPrice.Value)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "minPrice cannot be greater than maxPrice"
+            });
+        }
+
+        var normalizedSort = string.IsNullOrWhiteSpace(sortBy)
+            ? null
+            : sortBy.Trim().ToLowerInvariant();
+
+        if (normalizedSort != null &&
+            normalizedSort != "price_asc" &&
+            normalizedSort != "price_desc")
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Invalid sortBy value. Supported values are: price_asc, price_desc"
             });
         }
 
@@ -63,12 +109,34 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                 x.GenderCategory!.CategoryId == categoryId.Value);
         }
 
+        // Filter by price range (excludes unpriced products when a bound is specified)
+        if (minPrice.HasValue)
+        {
+            q = q.Where(x => x.Price.HasValue && x.Price.Value >= minPrice.Value);
+        }
+
+        if (maxPrice.HasValue)
+        {
+            q = q.Where(x => x.Price.HasValue && x.Price.Value <= maxPrice.Value);
+        }
+
         // Total count before pagination
         var totalRecords = await q.CountAsync();
 
+        // Sorting (unpriced products always appear last when sorting by price)
+        var orderedQuery = normalizedSort switch
+        {
+            "price_asc" => q.OrderBy(x => x.Price == null)
+                            .ThenBy(x => x.Price)
+                            .ThenBy(x => x.ProductId),
+            "price_desc" => q.OrderBy(x => x.Price == null)
+                             .ThenByDescending(x => x.Price)
+                             .ThenBy(x => x.ProductId),
+            _ => q.OrderBy(x => x.ProductId)
+        };
+
         // Pagination (derive PrimaryImage from Images in memory to avoid an extra correlated SQL subquery per row)
-        var rows = await q
-            .OrderBy(x => x.ProductId)
+        var rows = await orderedQuery
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
             .Select(x => new
@@ -77,6 +145,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                 x.ProductName,
                 x.ItemCode,
                 x.MetalType,
+                x.Price,
                 x.Description,
                 x.GenderCategoryId,
 
@@ -102,6 +171,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             x.ProductName,
             x.ItemCode,
             x.MetalType,
+            x.Price,
             x.Description,
             x.GenderCategoryId,
             x.Gender,
@@ -138,6 +208,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                 x.ProductName,
                 x.ItemCode,
                 x.MetalType,
+                x.Price,
                 x.Description,
                 x.IsActive,
                 x.GenderCategoryId,
@@ -210,6 +281,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             existing.GenderCategoryId = r.GenderCategoryId;
             existing.ProductName = r.ProductName.Trim();
             existing.MetalType = r.MetalType.Trim();
+            existing.Price = r.Price;
             existing.Description = r.Description;
             existing.IsActive = true;
             existing.UpdatedAt = DateTime.UtcNow;
@@ -226,6 +298,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                     existing.ProductName,
                     existing.ItemCode,
                     existing.MetalType,
+                    existing.Price,
                     existing.Description,
                     existing.GenderCategoryId
                 });
@@ -237,6 +310,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             ProductName = r.ProductName.Trim(),
             ItemCode = trimmedItemCode,
             MetalType = r.MetalType.Trim(),
+            Price = r.Price,
             Description = r.Description,
             CreatedAt = DateTime.UtcNow
         };
@@ -254,6 +328,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                 product.ProductName,
                 product.ItemCode,
                 product.MetalType,
+                product.Price,
                 product.Description,
                 product.GenderCategoryId
             });
@@ -294,6 +369,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
         product.ProductName = r.ProductName.Trim();
         product.ItemCode = newItemCode;
         product.MetalType = r.MetalType.Trim();
+        product.Price = r.Price;
         product.Description = r.Description;
         product.UpdatedAt = DateTime.UtcNow;
 
@@ -311,6 +387,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             product.ProductName,
             product.ItemCode,
             product.MetalType,
+            product.Price,
             product.Description,
             product.GenderCategoryId
         });

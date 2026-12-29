@@ -2,6 +2,8 @@ import React from 'react';
 import {
   ALL_SUBCATEGORIES,
   AUDIENCE_CATEGORIES,
+  BUDGET_SEGMENTS,
+  PRICE_SORT_OPTIONS,
   getSubcategoriesForAudience,
 } from '../data/jewellery';
 
@@ -9,9 +11,13 @@ export default function CategoryFilter({
   selectedAudience,
   selectedSubcategory,
   selectedMetal = 'All',
+  selectedBudget = 'all',
+  selectedSort = 'default',
   onSelectAudience,
   onSelectSubcategory,
   onSelectMetal,
+  onSelectBudget = null,
+  onSelectSort = null,
   audienceOptions = AUDIENCE_CATEGORIES,
   subcategoriesByAudience = null,
   metalOptions = [],
@@ -123,6 +129,67 @@ export default function CategoryFilter({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Budget Segment Pills & Price Sorting (main Collection page only) */}
+      {(onSelectBudget || onSelectSort) && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 border-t border-white/10">
+          {onSelectBudget && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] uppercase tracking-[0.14em] text-[#C8B99B] mr-1">
+                Budget:
+              </span>
+              {BUDGET_SEGMENTS.map((seg) => {
+                const isActive = selectedBudget === seg.id;
+                return (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    title={seg.rangeLabel || seg.shortLabel}
+                    onClick={() => onSelectBudget(seg.id)}
+                    className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-medium border transition ${
+                      isActive
+                        ? 'bg-gold-400/20 border-gold-300 text-gold-200'
+                        : 'bg-white/[0.03] border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                    }`}
+                  >
+                    {seg.rangeLabel || seg.shortLabel}
+                  </button>
+                );
+              })}
+              {selectedBudget !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => onSelectBudget('all')}
+                  className="rounded-full px-2 py-0.5 text-[10.5px] font-medium text-gold-200 hover:text-white underline underline-offset-2 transition"
+                >
+                  Clear Budget
+                </button>
+              )}
+            </div>
+          )}
+
+          {onSelectSort && (
+            <label className="inline-flex items-center gap-2 shrink-0">
+              <span className="text-[10px] uppercase tracking-[0.14em] text-[#C8B99B]">
+                Sort:
+              </span>
+              <select
+                aria-label="Sort by price"
+                value={selectedSort}
+                onChange={(e) => onSelectSort(e.target.value)}
+                className="rounded-full bg-[#050F21] border border-white/20 px-3 py-1 text-[11px] font-medium text-white focus:outline-none focus:border-gold-300"
+              >
+                {PRICE_SORT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
       )}
     </div>

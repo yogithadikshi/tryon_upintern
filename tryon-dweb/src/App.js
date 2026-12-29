@@ -13,6 +13,7 @@ import {
   isExcludedCategoryName,
   normalizeAudienceKey,
   normalizeBackendProduct,
+  sortJewelleryPieces,
 } from './data/jewellery';
 import {
   API_BASE_URL,
@@ -35,6 +36,8 @@ export default function App() {
   const [selectedAudience, setSelectedAudience] = useState('all');
   const [selectedSubcategory, setSelectedSubcategory] = useState('All');
   const [selectedMetal, setSelectedMetal] = useState('All');
+  const [selectedBudget, setSelectedBudget] = useState('all');
+  const [selectedSort, setSelectedSort] = useState('default');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Dynamic SQL Server catalog state via TryonBackend APIs
@@ -56,11 +59,13 @@ export default function App() {
       selectedAudience !== 'all' ||
       selectedSubcategory !== 'All' ||
       selectedMetal !== 'All' ||
+      selectedBudget !== 'all' ||
+      selectedSort !== 'default' ||
       Boolean(searchQuery.trim())
     ) {
       setHasPlayedOpeningShowcase(true);
     }
-  }, [activePage, selectedAudience, selectedSubcategory, selectedMetal, searchQuery]);
+  }, [activePage, selectedAudience, selectedSubcategory, selectedMetal, selectedBudget, selectedSort, searchQuery]);
   const [uploadedImage, setUploadedImage] = useState(null);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const fileInputRef = useRef(null);
@@ -158,16 +163,16 @@ export default function App() {
     fetchBackendCatalog();
   }, [fetchBackendCatalog]);
 
-  const filteredPieces = useMemo(
-    () =>
-      filterJewelleryPieces(catalogPieces, {
-        audience: selectedAudience,
-        category: selectedSubcategory,
-        metal: selectedMetal,
-        search: searchQuery,
-      }),
-    [catalogPieces, selectedAudience, selectedSubcategory, selectedMetal, searchQuery]
-  );
+  const filteredPieces = useMemo(() => {
+    const filtered = filterJewelleryPieces(catalogPieces, {
+      audience: selectedAudience,
+      category: selectedSubcategory,
+      metal: selectedMetal,
+      budget: selectedBudget,
+      search: searchQuery,
+    });
+    return sortJewelleryPieces(filtered, selectedSort);
+  }, [catalogPieces, selectedAudience, selectedSubcategory, selectedMetal, selectedBudget, selectedSort, searchQuery]);
 
   const handleSelectAudience = (audienceId) => {
     setSelectedAudience(audienceId);
@@ -191,6 +196,8 @@ export default function App() {
     setSelectedAudience('all');
     setSelectedSubcategory('All');
     setSelectedMetal('All');
+    setSelectedBudget('all');
+    setSelectedSort('default');
     setSearchQuery('');
   };
 
@@ -279,6 +286,8 @@ export default function App() {
       setSelectedAudience('all');
       setSelectedSubcategory('All');
       setSelectedMetal('All');
+      setSelectedBudget('all');
+      setSelectedSort('default');
       setSelectedPiece(null);
       setActivePage('collection');
       return;
@@ -364,10 +373,14 @@ export default function App() {
             selectedAudience={selectedAudience}
             selectedSubcategory={selectedSubcategory}
             selectedMetal={selectedMetal}
+            selectedBudget={selectedBudget}
+            selectedSort={selectedSort}
             searchQuery={searchQuery}
             onSelectAudience={handleSelectAudience}
             onSelectSubcategory={setSelectedSubcategory}
             onSelectMetal={setSelectedMetal}
+            onSelectBudget={setSelectedBudget}
+            onSelectSort={setSelectedSort}
             onResetFilters={handleResetFilters}
             selectedPiece={selectedPiece}
             onTryProduct={handleTryProductFromCollection}

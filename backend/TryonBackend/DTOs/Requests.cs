@@ -22,7 +22,9 @@ public record ProductRequest(
     [Required, MaxLength(200)] string ProductName,
     [Required, MaxLength(100)] string ItemCode,
     [Required, MaxLength(100)] string MetalType,
-    string? Description
+    string? Description,
+    [Range(typeof(decimal), "0.01", "9999999999.99", ErrorMessage = "Price must be greater than zero.")]
+    decimal? Price = null
 );
 
 // Metal Type Request

@@ -61,6 +61,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(x => x.ItemCode).HasMaxLength(100).IsRequired();
             e.HasIndex(x => x.ItemCode).IsUnique();
             e.Property(x => x.MetalType).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Price).HasColumnType("decimal(12,2)");
             e.Property(x => x.IsActive).HasDefaultValue(true);
             e.Property(x => x.CreatedAt).HasDefaultValueSql("GETDATE()");
 

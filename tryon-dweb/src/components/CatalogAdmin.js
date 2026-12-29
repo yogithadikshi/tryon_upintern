@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  PRICE_ON_REQUEST_LABEL,
+  formatInrPrice,
   isCategoryAllowedForAudience,
   isExcludedCategoryName,
   normalizeBackendProduct,
@@ -1316,6 +1318,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     productName: '',
     itemCode: '',
     metalType: '',
+    price: '',
     description: '',
   });
   const [formFiles, setFormFiles] = useState([]);
@@ -1454,6 +1457,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       productName: '',
       itemCode: '',
       metalType: '',
+      price: '',
       description: '',
     });
     setFormFiles([]);
@@ -1512,6 +1516,25 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       return;
     }
 
+    const trimmedPrice = String(productForm.price ?? '').trim();
+    let parsedPrice = null;
+    if (trimmedPrice !== '') {
+      const numericPrice = Number(trimmedPrice);
+      if (
+        !/^\d+(\.\d{1,2})?$/.test(trimmedPrice) ||
+        !Number.isFinite(numericPrice) ||
+        numericPrice <= 0 ||
+        numericPrice > 9999999999.99
+      ) {
+        showFormFeedback(
+          'error',
+          'Enter a valid positive price in INR (up to 2 decimal places).'
+        );
+        return;
+      }
+      parsedPrice = numericPrice;
+    }
+
     setBusy(true);
     let createdDuringSubmit = false;
     let savedProductId = editingProductId;
@@ -1527,6 +1550,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         productName: productForm.productName.trim(),
         itemCode: productForm.itemCode.trim(),
         metalType: productForm.metalType.trim(),
+        price: parsedPrice,
         description: productForm.description.trim() || null,
       };
 
@@ -2211,6 +2235,25 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                   setProductForm((prev) => ({ ...prev, productName: e.target.value }))
                 }
                 placeholder="e.g., Bridal Kundan Necklace"
+                className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#C8B99B] mb-1">
+                Price (INR) <span className="text-slate-400">(optional, leave blank to clear)</span>
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                inputMode="decimal"
+                aria-label="Product Price (INR)"
+                value={productForm.price}
+                onChange={(e) =>
+                  setProductForm((prev) => ({ ...prev, price: e.target.value }))
+                }
+                placeholder="e.g., 24999 or 12500.50"
                 className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
               />
             </div>
@@ -3379,6 +3422,15 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                               <p className="text-xs text-slate-600">
                                 {p.gender} · {p.category} · {p.metalType}
                               </p>
+                              {formatInrPrice(p.price) ? (
+                                <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-amber-50 text-[#7A5410] border border-[#E2D6BE]">
+                                  {formatInrPrice(p.price)}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] italic text-slate-500 bg-slate-100">
+                                  {PRICE_ON_REQUEST_LABEL}
+                                </span>
+                              )}
                               <span
                                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                   isExpanded
@@ -3418,6 +3470,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                                 productName: p.productName,
                                 itemCode: p.itemCode,
                                 metalType: p.metalType,
+                                price: p.price != null ? String(p.price) : '',
                                 description: p.description || '',
                               });
                               openImageManager(p);

@@ -67,6 +67,47 @@ export const ALL_SUBCATEGORIES = Array.from(
 
 export const METAL_OPTIONS = ['All', 'Yellow Gold', 'White Gold', 'Antique Gold'];
 
+export const PRICE_ON_REQUEST_LABEL = 'Price on Request';
+
+export const BUDGET_SEGMENTS = [
+  { id: 'all', label: 'All Budgets', shortLabel: 'All', rangeLabel: null, min: null, max: null },
+  { id: 'budget', label: 'Budget', shortLabel: 'Budget', rangeLabel: '₹1,000 – ₹10,000', min: 1000, max: 10000 },
+  { id: 'affordable', label: 'Affordable', shortLabel: 'Affordable', rangeLabel: '₹10,001 – ₹25,000', min: 10001, max: 25000 },
+  { id: 'premium', label: 'Premium', shortLabel: 'Premium', rangeLabel: '₹25,001 – ₹50,000', min: 25001, max: 50000 },
+  { id: 'luxury', label: 'Luxury', shortLabel: 'Luxury', rangeLabel: '₹50,001 – ₹1,00,000', min: 50001, max: 100000 },
+  { id: 'exclusive', label: 'Exclusive', shortLabel: 'Exclusive', rangeLabel: '₹1,00,001 – ₹2,00,000', min: 100001, max: 200000 },
+];
+
+export const PRICE_SORT_OPTIONS = [
+  { id: 'default', label: 'Default' },
+  { id: 'price_asc', label: 'Price: Low to High' },
+  { id: 'price_desc', label: 'Price: High to Low' },
+];
+
+const INR_FORMATTER = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
+export function parseValidPrice(price) {
+  if (price === null || price === undefined || price === '') return null;
+  const num = Number(price);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return num;
+}
+
+export function formatInrPrice(price) {
+  const num = parseValidPrice(price);
+  if (num === null) return null;
+  return INR_FORMATTER.format(num).replace(/\.00$/, '');
+}
+
+export function getDisplayPrice(price) {
+  return formatInrPrice(price) || PRICE_ON_REQUEST_LABEL;
+}
+
 const FINISH_PALETTES = {
   yellow: { primary: '#D4AF63', highlight: '#F6E5B5', shadow: '#A67D30', gem: '#E8F2FF' },
   white: { primary: '#B9CBE8', highlight: '#F4F8FF', shadow: '#6E88B5', gem: '#85B6FF' },
@@ -149,9 +190,13 @@ export function getSubcategoriesForAudience(audienceId) {
 
 export function filterJewelleryPieces(
   pieces,
-  { audience = 'all', category = 'All', metal = 'All', search = '' } = {}
+  { audience = 'all', category = 'All', metal = 'All', budget = 'all', search = '' } = {}
 ) {
   const query = search.trim().toLowerCase();
+  const activeBudget =
+    budget && budget !== 'all'
+      ? BUDGET_SEGMENTS.find((seg) => seg.id === budget) || null
+      : null;
 
   return pieces.filter((piece) => {
     if (audience && audience !== 'all' && piece.audience !== audience) {
@@ -166,6 +211,16 @@ export function filterJewelleryPieces(
         return false;
       }
     }
+    if (activeBudget && activeBudget.min !== null && activeBudget.max !== null) {
+      const numericPrice = parseValidPrice(piece.price);
+      if (
+        numericPrice === null ||
+        numericPrice < activeBudget.min ||
+        numericPrice > activeBudget.max
+      ) {
+        return false;
+      }
+    }
     if (query) {
       const searchable = `${piece.name} ${piece.category} ${piece.itemCode || ''} ${piece.karat || ''} ${piece.metalType || piece.metal || ''} ${piece.description || ''} ${piece.gender || piece.audience || ''}`.toLowerCase();
       if (!searchable.includes(query)) {
@@ -173,6 +228,28 @@ export function filterJewelleryPieces(
       }
     }
     return true;
+  });
+}
+
+export function sortJewelleryPieces(pieces, sortBy = 'default') {
+  if (!Array.isArray(pieces) || pieces.length <= 1) {
+    return Array.isArray(pieces) ? [...pieces] : [];
+  }
+  if (sortBy !== 'price_asc' && sortBy !== 'price_desc') {
+    return [...pieces];
+  }
+
+  return [...pieces].sort((a, b) => {
+    const priceA = parseValidPrice(a?.price);
+    const priceB = parseValidPrice(b?.price);
+    const hasA = priceA !== null;
+    const hasB = priceB !== null;
+
+    if (hasA && !hasB) return -1;
+    if (!hasA && hasB) return 1;
+    if (!hasA && !hasB) return 0;
+
+    return sortBy === 'price_asc' ? priceA - priceB : priceB - priceA;
   });
 }
 
@@ -322,6 +399,8 @@ export function normalizeBackendProduct(product, genderCategories = []) {
     product.images?.[0]?.imagePath ||
     null;
 
+  const numericPrice = parseValidPrice(product.price);
+
   return {
     id: product.productId,
     productId: product.productId,
@@ -334,6 +413,8 @@ export function normalizeBackendProduct(product, genderCategories = []) {
     category: categoryName,
     metal: product.metalType,
     metalType: product.metalType,
+    price: numericPrice,
+    formattedPrice: formatInrPrice(numericPrice),
     karat: `${product.metalType}${product.itemCode ? ` · ${product.itemCode}` : ''}`,
     description: product.description || '',
     primaryImageUrl: resolveImageUrl(fallbackPrimaryPath),

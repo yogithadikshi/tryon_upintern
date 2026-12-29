@@ -1,7 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 import CatalogAdmin from './components/CatalogAdmin';
+import CollectionModal from './components/CollectionModal';
 import JewelleryVisual from './components/JewelleryVisual';
+import {
+  PRICE_ON_REQUEST_LABEL,
+  filterJewelleryPieces,
+  formatInrPrice,
+  getDisplayPrice,
+  normalizeBackendProduct,
+  sortJewelleryPieces,
+} from './data/jewellery';
 import {
   BRACELET_OCCLUDER_SCALE,
   RING_OCCLUDER_SCALE,
@@ -3214,4 +3223,228 @@ test('AnimatedContent enables scroll-based vertical reveal across collection hea
   expect(screen.getByText(/Catalog & Asset Manager/i)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /DIKSHI/i }));
   expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
+});
+
+test('formatInrPrice, budget boundary filtering, and price sorting handle INR and unpriced products cleanly', () => {
+  expect(formatInrPrice(12500)).toBe('₹12,500');
+  expect(formatInrPrice(24999)).toBe('₹24,999');
+  expect(formatInrPrice(125000)).toBe('₹1,25,000');
+  expect(formatInrPrice(12500.5)).toBe('₹12,500.5');
+  expect(formatInrPrice(null)).toBeNull();
+  expect(formatInrPrice(undefined)).toBeNull();
+  expect(formatInrPrice('')).toBeNull();
+  expect(formatInrPrice(0)).toBeNull();
+  expect(formatInrPrice(-500)).toBeNull();
+  expect(formatInrPrice(NaN)).toBeNull();
+  expect(getDisplayPrice(null)).toBe(PRICE_ON_REQUEST_LABEL);
+  expect(getDisplayPrice(12500)).toBe('₹12,500');
+
+  const rawProducts = [
+    { productId: 1, productName: 'Unpriced Ring', itemCode: 'U1', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Gold', price: null, images: [] },
+    { productId: 2, productName: 'Below Min', itemCode: 'B0', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Silver', price: 999, images: [] },
+    { productId: 3, productName: 'Budget Min', itemCode: 'B1', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Silver', price: 1000, images: [] },
+    { productId: 4, productName: 'Budget Max', itemCode: 'B2', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Gold', price: 10000, images: [] },
+    { productId: 5, productName: 'Affordable Min', itemCode: 'A1', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Gold', price: 10001, images: [] },
+    { productId: 6, productName: 'Affordable Max', itemCode: 'A2', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Gold', price: 25000, images: [] },
+    { productId: 7, productName: 'Premium Min', itemCode: 'P1', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Gold', price: 25001, images: [] },
+    { productId: 8, productName: 'Premium Max', itemCode: 'P2', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Gold', price: 50000, images: [] },
+    { productId: 9, productName: 'Luxury Min', itemCode: 'L1', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Diamond', price: 50001, images: [] },
+    { productId: 10, productName: 'Luxury Max', itemCode: 'L2', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Diamond', price: 100000, images: [] },
+    { productId: 11, productName: 'Exclusive Min', itemCode: 'E1', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Diamond', price: 100001, images: [] },
+    { productId: 12, productName: 'Exclusive Max', itemCode: 'E2', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Diamond', price: 200000, images: [] },
+    { productId: 13, productName: 'Above Max', itemCode: 'X1', genderCategoryId: 1, gender: 'Female', category: 'Ring', metalType: 'Diamond', price: 200001, images: [] },
+  ];
+  const normalized = rawProducts.map((p) => normalizeBackendProduct(p, []));
+
+  expect(filterJewelleryPieces(normalized, { budget: 'all' })).toHaveLength(13);
+  expect(filterJewelleryPieces(normalized, { budget: 'budget' }).map((p) => p.itemCode)).toEqual(['B1', 'B2']);
+  expect(filterJewelleryPieces(normalized, { budget: 'affordable' }).map((p) => p.itemCode)).toEqual(['A1', 'A2']);
+  expect(filterJewelleryPieces(normalized, { budget: 'premium' }).map((p) => p.itemCode)).toEqual(['P1', 'P2']);
+  expect(filterJewelleryPieces(normalized, { budget: 'luxury' }).map((p) => p.itemCode)).toEqual(['L1', 'L2']);
+  expect(filterJewelleryPieces(normalized, { budget: 'exclusive' }).map((p) => p.itemCode)).toEqual(['E1', 'E2']);
+
+  const asc = sortJewelleryPieces(normalized.slice(0, 4), 'price_asc');
+  expect(asc.map((p) => p.itemCode)).toEqual(['B0', 'B1', 'B2', 'U1']);
+
+  const desc = sortJewelleryPieces(normalized.slice(0, 4), 'price_desc');
+  expect(desc.map((p) => p.itemCode)).toEqual(['B2', 'B1', 'B0', 'U1']);
+});
+
+test('Main Collection page applies budget filter and price sorting on loaded catalogPieces without extra API calls, while CollectionModal and TryOnStudio show prices only', async () => {
+  const sampleProducts = [
+    { productId: 1, productName: 'Budget Nosepin', itemCode: 'NP1', genderCategoryId: 1, gender: 'Female', category: 'Nose Pin', metalType: 'Silver', price: 3900, images: [] },
+    { productId: 2, productName: 'Luxury Necklace', itemCode: 'NK1', genderCategoryId: 2, gender: 'Female', category: 'Necklace', metalType: 'Gold', price: 78500, images: [] },
+    { productId: 3, productName: 'Unpriced Ring', itemCode: 'RG1', genderCategoryId: 3, gender: 'Female', category: 'Ring', metalType: 'Diamond', price: null, images: [] },
+  ];
+
+  const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation((url) => {
+    const u = String(url);
+    if (u.includes('/api/genders')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ genderId: 1, genderName: 'Female', isActive: true }] });
+    }
+    if (u.includes('/api/categories')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ categoryId: 1, categoryName: 'Nose Pin', isActive: true }, { categoryId: 2, categoryName: 'Necklace', isActive: true }, { categoryId: 3, categoryName: 'Ring', isActive: true }] });
+    }
+    if (u.includes('/api/gender-categories')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ genderCategoryId: 1, genderId: 1, genderName: 'Female', categoryId: 1, categoryName: 'Nose Pin', isActive: true }, { genderCategoryId: 2, genderId: 1, genderName: 'Female', categoryId: 2, categoryName: 'Necklace', isActive: true }, { genderCategoryId: 3, genderId: 1, genderName: 'Female', categoryId: 3, categoryName: 'Ring', isActive: true }] });
+    }
+    if (u.includes('/api/metal-types')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ data: [{ metalTypeId: 1, metalName: 'Gold', isActive: true }, { metalTypeId: 2, metalName: 'Silver', isActive: true }] }) });
+    }
+    return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ success: true, data: sampleProducts, pagination: { pageNumber: 1, pageSize: 100, totalRecords: 3, totalPages: 1 } }) });
+  });
+
+  try {
+    const appView = render(<App />);
+    expect(await screen.findByText('₹3,900')).toBeInTheDocument();
+    expect(screen.getByText('₹78,500')).toBeInTheDocument();
+    expect(screen.getByText('Price on Request')).toBeInTheDocument();
+
+    const initialProductFetchCount = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/products')).length;
+
+    // Apply Budget filter (excludes unpriced and luxury)
+    fireEvent.click(screen.getByRole('button', { name: '₹1,000 – ₹10,000' }));
+    expect(screen.getByText('Budget Nosepin')).toBeInTheDocument();
+    expect(screen.queryByText('Luxury Necklace')).not.toBeInTheDocument();
+    expect(screen.queryByText('Unpriced Ring')).not.toBeInTheDocument();
+
+    // Clear budget and verify High-to-Low keeps unpriced last
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Budget' }));
+    fireEvent.change(screen.getByLabelText('Sort by price'), { target: { value: 'price_desc' } });
+    const cards = screen.getAllByRole('article');
+    expect(cards[0]).toHaveTextContent('Luxury Necklace');
+    expect(cards[1]).toHaveTextContent('Budget Nosepin');
+    expect(cards[2]).toHaveTextContent('Unpriced Ring');
+
+    // Verify NO extra /api/products calls were made during budget filter / sort
+    const afterProductFetchCount = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/products')).length;
+    expect(afterProductFetchCount).toBe(initialProductFetchCount);
+
+    // Detail modal shows INR price
+    fireEvent.click(within(cards[0]).getByRole('button', { name: 'Image' }));
+    const dialog = screen.getByRole('dialog', { name: /Product images for Luxury Necklace/i });
+    expect(within(dialog).getByText('₹78,500')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    // CollectionModal shows prices & Price on Request, WITHOUT Budget filter or Sort UI
+    const normalized = sampleProducts.map((p) => normalizeBackendProduct(p, []));
+    const { unmount } = render(
+      <CollectionModal
+        isOpen
+        pieces={normalized}
+        selectedAudience="womens"
+        selectedSubcategory="All"
+        selectedMetal="All"
+        onSelectAudience={jest.fn()}
+        onSelectSubcategory={jest.fn()}
+        onSelectMetal={jest.fn()}
+        selectedPiece={normalized[2]}
+        onSelectPiece={jest.fn()}
+        onTryNow={jest.fn()}
+        onClose={jest.fn()}
+      />
+    );
+    const colDialog = screen.getByRole('dialog', { name: /Select a Piece to Try On/i });
+    expect(within(colDialog).getByText('₹3,900')).toBeInTheDocument();
+    expect(within(colDialog).getByText('₹78,500')).toBeInTheDocument();
+    expect(within(colDialog).getAllByText('Price on Request').length).toBeGreaterThanOrEqual(2);
+    expect(within(colDialog).queryByLabelText('Sort by price')).not.toBeInTheDocument();
+    expect(within(colDialog).queryByRole('button', { name: '₹1,000 – ₹10,000' })).not.toBeInTheDocument();
+    unmount();
+
+    // Unmount main App before asserting TryOnStudio alone has NO Budget filter or Sort UI
+    appView.unmount();
+
+    // TryOnStudio shows prices & Price on Request, WITHOUT Budget filter or Sort UI
+    render(
+      <TryOnStudio
+        mode="preview"
+        pieces={normalized}
+        selectedAudience="all"
+        selectedSubcategory="All"
+        selectedMetal="All"
+        onSelectAudience={jest.fn()}
+        onSelectSubcategory={jest.fn()}
+        onSelectMetal={jest.fn()}
+        selectedPiece={normalized[1]}
+        onSelectPiece={jest.fn()}
+        onClose={jest.fn()}
+      />
+    );
+    expect(screen.getByText('₹3,900')).toBeInTheDocument();
+    expect(screen.getByText('₹78,500')).toBeInTheDocument();
+    expect(screen.getByText('Price on Request')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Sort by price')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '₹1,000 – ₹10,000' })).not.toBeInTheDocument();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('CatalogAdmin validates Price (INR), pre-fills existing price on Edit, and explicitly sends price: null when clearing', async () => {
+  const existingProduct = {
+    productId: 10,
+    productName: 'Classic Gold Ring',
+    itemCode: 'CGR01',
+    genderCategoryId: 1,
+    gender: 'Female',
+    category: 'Ring',
+    metalType: 'Gold',
+    price: 24999.5,
+    description: 'Sample ring',
+    images: [],
+  };
+
+  let lastPutBody = null;
+  const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation((url, options = {}) => {
+    const u = String(url);
+    const method = (options.method || 'GET').toUpperCase();
+    if (u.includes('/api/genders')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ genderId: 1, genderName: 'Female', isActive: true }] });
+    }
+    if (u.includes('/api/categories')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ categoryId: 1, categoryName: 'Ring', isActive: true }] });
+    }
+    if (u.includes('/api/gender-categories')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ genderCategoryId: 1, genderId: 1, genderName: 'Female', categoryId: 1, categoryName: 'Ring', isActive: true }] });
+    }
+    if (u.includes('/api/metal-types')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ data: [{ metalTypeId: 1, metalName: 'Gold', isActive: true }] }) });
+    }
+    if (u.includes('/api/products/10/images')) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [] });
+    }
+    if (u.includes('/api/products/10') && method === 'PUT') {
+      lastPutBody = JSON.parse(options.body);
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ ...existingProduct, ...lastPutBody }) });
+    }
+    return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ success: true, data: [existingProduct], pagination: { pageNumber: 1, pageSize: 5, totalRecords: 1, totalPages: 1 } }) });
+  });
+
+  try {
+    render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+    expect(await screen.findByText('₹24,999.5')).toBeInTheDocument();
+
+    // Click Edit and confirm existing price pre-fills
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const priceInput = screen.getByLabelText('Product Price (INR)');
+    expect(priceInput).toHaveValue(24999.5);
+
+    // Invalid price (0) rejected inline (shown in banner and inline form notice)
+    fireEvent.change(priceInput, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Product' }));
+    expect((await screen.findAllByText(/Enter a valid positive price in INR/i)).length).toBeGreaterThanOrEqual(1);
+    expect(lastPutBody).toBeNull();
+
+    // Clearing price explicitly sends price: null in PUT body
+    fireEvent.change(priceInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Product' }));
+    await waitFor(() => {
+      expect(lastPutBody).not.toBeNull();
+    });
+    expect(Object.prototype.hasOwnProperty.call(lastPutBody, 'price')).toBe(true);
+    expect(lastPutBody.price).toBeNull();
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  PRICE_ON_REQUEST_LABEL,
   filterJewelleryPieces,
   getTryOnZoneForCategory,
 } from '../data/jewellery';
@@ -2062,8 +2063,14 @@ export default function TryOnStudio({
                         </div>
                         <p className="text-sm font-semibold text-white truncate">{piece.name}</p>
                         <p className="text-xs text-[#B7C3D7] truncate">{piece.karat}</p>
-                        {piece.price && (
-                          <p className="text-xs font-medium text-gold-300 mt-1">{piece.price}</p>
+                        {piece.formattedPrice ? (
+                          <p className="text-xs font-semibold text-gold-300 mt-1">
+                            {piece.formattedPrice}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] italic text-[#94A3B8] mt-1">
+                            {PRICE_ON_REQUEST_LABEL}
+                          </p>
                         )}
                       </div>
                     </button>

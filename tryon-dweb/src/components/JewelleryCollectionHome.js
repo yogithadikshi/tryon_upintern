@@ -7,6 +7,7 @@ import JewelleryVisual from './JewelleryVisual';
 import OpeningShowcase from './OpeningShowcase';
 import ReflectiveCard from './ReflectiveCard';
 import { resolveImageUrl } from '../services/api';
+import { PRICE_ON_REQUEST_LABEL } from '../data/jewellery';
 import filterShowcaseJewels from '../assets/filter-showcase-jewels.jpg';
 
 if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -25,10 +26,14 @@ export default function JewelleryCollectionHome({
   selectedAudience,
   selectedSubcategory,
   selectedMetal = 'All',
+  selectedBudget = 'all',
+  selectedSort = 'default',
   searchQuery = '',
   onSelectAudience,
   onSelectSubcategory,
   onSelectMetal,
+  onSelectBudget,
+  onSelectSort,
   onResetFilters,
   selectedPiece,
   onTryProduct,
@@ -138,8 +143,8 @@ export default function JewelleryCollectionHome({
         rect && rect.height > 0
           ? rect.height
           : typeof window !== 'undefined' && window.innerHeight > 72
-          ? window.innerHeight - 72
-          : 760;
+            ? window.innerHeight - 72
+            : 760;
 
       if (typeof window !== 'undefined' && !/jsdom/i.test(window.navigator?.userAgent || '')) {
         scrollInstantY(0);
@@ -212,6 +217,8 @@ export default function JewelleryCollectionHome({
     selectedAudience !== 'all' ||
     selectedSubcategory !== 'All' ||
     selectedMetal !== 'All' ||
+    selectedBudget !== 'all' ||
+    selectedSort !== 'default' ||
     Boolean(searchQuery.trim());
 
   useEffect(() => {
@@ -228,7 +235,7 @@ export default function JewelleryCollectionHome({
       window.cancelAnimationFrame(rafId);
       if (raf2) window.cancelAnimationFrame(raf2);
     };
-  }, [pieces.length, selectedAudience, selectedSubcategory, selectedMetal, hasActiveFilter, introState]);
+  }, [pieces.length, selectedAudience, selectedSubcategory, selectedMetal, selectedBudget, selectedSort, hasActiveFilter, introState]);
 
   const isSlidingUp = !hasActiveFilter && introState === 'sliding-up';
   const isIntroVisible = !hasActiveFilter && introState === 'visible';
@@ -270,468 +277,488 @@ export default function JewelleryCollectionHome({
         style={
           isSlidingUp
             ? {
-                transform: slideActive
-                  ? 'translate3d(0, 0, 0)'
-                  : `translate3d(0, ${slideGeometry.height}px, 0)`,
-                transition: slideActive ? slideTiming : 'none',
-                willChange: 'transform',
-                opacity: 1,
-              }
+              transform: slideActive
+                ? 'translate3d(0, 0, 0)'
+                : `translate3d(0, ${slideGeometry.height}px, 0)`,
+              transition: slideActive ? slideTiming : 'none',
+              willChange: 'transform',
+              opacity: 1,
+            }
             : isIntroVisible
-            ? { opacity: 0, pointerEvents: 'none' }
-            : undefined
+              ? { opacity: 0, pointerEvents: 'none' }
+              : undefined
         }
         className="max-w-[1440px] mx-auto px-5 sm:px-10 pt-7 sm:pt-9 pb-14"
       >
-      <AnimatedContent
-        distance={100}
-        direction="vertical"
-        duration={0.8}
-        ease="power3.out"
-        blur={0}
-        stagger={0.08}
-        threshold={0.1}
-        trigger={hasActiveFilter || introState !== 'visible' ? 'mount' : 'scroll'}
-        once
-      >
-      {/* Collection Header Bar */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#9C7A32] mb-1.5">
-            DIKSHI Fine Jewellery · Live Try-On Ready
-          </p>
-          <h1 className="font-sans text-2xl sm:text-[34px] font-bold tracking-[-0.02em] text-[#091933] leading-tight">
-            Signature Jewellery <span className="text-[#8B6926]">Collection</span>
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {selectedAudience !== 'all' && (
-            <span className="inline-flex items-center gap-2 rounded-full bg-[#091933] text-gold-200 px-4 py-1.5 text-xs font-semibold tracking-wide border border-[#1E3B6E]">
-              <span className="w-1.5 h-1.5 rounded-full bg-gold-300" />
-              {catalogLoading && totalCount === 0
-                ? 'Loading...'
-                : `${pieces.length} ${pieces.length === 1 ? 'Piece' : 'Pieces'}`}
-            </span>
-          )}
-          {onOpenLiveStudio && (
-            <button
-              type="button"
-              onClick={onOpenLiveStudio}
-              className="rounded-full bg-[#091933]/90 hover:bg-[#091933] text-white px-4 py-1.5 text-xs font-semibold border border-[#091933] transition"
-            >
-              Open Live Studio
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Navy-Blue & Gold Filter Panel */}
-      <div className="relative overflow-hidden rounded-2xl bg-[#091933] border border-[#1E3B6E] shadow-[0_14px_34px_rgba(9,25,51,0.16)] p-4 sm:p-5 sm:min-h-[168px] mb-7 text-white">
-        {/* Full-panel royal-blue silk satin backdrop covering the entire filter bar seamlessly */}
-        <div
-          aria-hidden="true"
-          data-testid="filter-panel-jewels-blend"
-          className="pointer-events-none absolute inset-0 overflow-hidden"
+        <AnimatedContent
+          distance={100}
+          direction="vertical"
+          duration={0.8}
+          ease="power3.out"
+          blur={0}
+          stagger={0.08}
+          threshold={0.1}
+          trigger={hasActiveFilter || introState !== 'visible' ? 'mount' : 'scroll'}
+          once
         >
-          <img
-            src={filterShowcaseJewels}
-            alt=""
-            draggable={false}
-            className="w-full h-full object-cover object-center select-none"
-            style={{
-              opacity: 0.96,
-              filter: 'brightness(0.95) contrast(1.06) saturate(1.04)',
-            }}
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(90deg, rgba(9,25,51,0.52) 0%, rgba(9,25,51,0.28) 38%, rgba(9,25,51,0.12) 72%, rgba(9,25,51,0.24) 100%)',
-            }}
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(9,25,51,0.24) 0%, rgba(9,25,51,0.04) 50%, rgba(9,25,51,0.32) 100%)',
-            }}
-          />
-        </div>
-
-        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
-          <CategoryFilter
-            selectedAudience={selectedAudience}
-            selectedSubcategory={selectedSubcategory}
-            selectedMetal={selectedMetal}
-            onSelectAudience={onSelectAudience}
-            onSelectSubcategory={onSelectSubcategory}
-            onSelectMetal={onSelectMetal}
-            audienceOptions={audienceOptions}
-            subcategoriesByAudience={subcategoriesByAudience}
-            metalOptions={metalOptions}
-            includeAllAudience
-          />
-        </div>
-      </div>
-      </AnimatedContent>
-
-      {/* Product Grid */}
-      {catalogLoading && totalCount === 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">
-          {[1, 2, 3, 4].map((skeleton) => (
-            <div
-              key={skeleton}
-              className="rounded-2xl bg-[#091933] border border-[#1E3B6E] p-4 animate-pulse"
-            >
-              <div className="aspect-[4/3] rounded-xl bg-white/10 mb-4" />
-              <div className="h-4 w-3/4 rounded bg-white/10 mb-2" />
-              <div className="h-3 w-1/3 rounded bg-white/10 mb-4" />
-              <div className="h-9 w-full rounded-full bg-white/10" />
+          {/* Collection Header Bar */}
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#9C7A32] mb-1.5">
+                DIKSHI Fine Jewellery · Live Try-On Ready
+              </p>
+              <h1 className="font-sans text-2xl sm:text-[34px] font-bold tracking-[-0.02em] text-[#091933] leading-tight">
+                Signature Jewellery <span className="text-[#8B6926]">Collection</span>
+              </h1>
             </div>
-          ))}
-        </div>
-      ) : apiError && totalCount === 0 ? (
-        <div className="rounded-2xl bg-[#091933] border border-rose-400/35 p-10 text-center text-white">
-          <p className="text-lg font-semibold mb-1.5">Backend API Unavailable</p>
-          <p className="text-sm text-rose-200 max-w-lg mx-auto mb-5">{apiError}</p>
-          {onRetryCatalog && (
-            <button
-              type="button"
-              onClick={onRetryCatalog}
-              className="gold-shimmer-btn rounded-full px-6 py-2.5 text-xs font-semibold shadow"
-            >
-              <span className="relative z-10">Retry Connection</span>
-            </button>
-          )}
-        </div>
-      ) : pieces.length === 0 ? (
-        <div className="rounded-2xl bg-[#091933] border border-[#1E3B6E] p-10 text-center text-white">
-          <p className="text-lg font-semibold mb-1.5">No matching jewellery pieces found</p>
-          <p className="text-sm text-[#B7C3D7] mb-5">
-            Try clearing your search query or selecting another collection, category, or metal filter.
-          </p>
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="gold-shimmer-btn rounded-full px-6 py-2 text-xs font-semibold shadow"
-          >
-            <span className="relative z-10">Reset Filters</span>
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">
-          {pieces.map((piece, idx) => {
-            const isSelected = selectedPiece?.id === piece.id;
-            const metalLabel = piece.metal || piece.metalType || 'Gold';
-            const genderLabel =
-              piece.gender || (piece.audience === 'mens' ? 'Male' : 'Female');
 
-            return (
-              <AnimatedContent
-                key={`${selectedAudience}-${selectedSubcategory}-${selectedMetal}-${piece.id}`}
-                distance={100}
-                direction="vertical"
-                duration={0.8}
-                ease="power3.out"
-                blur={0}
-                delay={(idx % 4) * 0.08}
-                threshold={0.1}
-                trigger={idx < 4 && (hasActiveFilter || introState !== 'visible') ? 'mount' : 'scroll'}
-                once
-                className="h-full"
-              >
-              <ReflectiveCard
-                as="article"
-                width="100%"
-                height="100%"
-                theme="dark"
-                tint="#6C98E8"
-                metalness={1}
-                roughness={0.3}
-                blurStrength={6}
-                shine={1}
-                glare={0.5}
-                grayscale={1}
-                warp={0.6}
-                warpScale={1}
-                bevel={3}
-                tiltStrength={12}
-                radius={16}
-                enableTilt
-                intro={false}
-                className={`group rounded-2xl transition-all duration-200 ${
-                  isSelected
-                    ? 'ring-2 ring-gold-300 shadow-[0_14px_34px_rgba(212,175,99,0.28)]'
-                    : 'hover:ring-1 hover:ring-gold-300/70'
-                }`}
-              >
-                {/* Reflective Metallic Product Image Frame — click to open full image list */}
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {selectedAudience !== 'all' && (
+                <span className="inline-flex items-center gap-2 rounded-full bg-[#091933] text-gold-200 px-4 py-1.5 text-xs font-semibold tracking-wide border border-[#1E3B6E]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-gold-300" />
+                  {catalogLoading && totalCount === 0
+                    ? 'Loading...'
+                    : `${pieces.length} ${pieces.length === 1 ? 'Piece' : 'Pieces'}`}
+                </span>
+              )}
+              {onOpenLiveStudio && (
                 <button
                   type="button"
-                  onClick={() => openPieceDetails(piece)}
-                  aria-label={`View all images for ${piece.name}`}
-                  className="relative aspect-[4/3] w-full bg-[#061229]/45 border-b border-white/10 p-4 flex items-center justify-center overflow-hidden text-left"
+                  onClick={onOpenLiveStudio}
+                  className="rounded-full bg-[#091933]/90 hover:bg-[#091933] text-white px-4 py-1.5 text-xs font-semibold border border-[#091933] transition"
                 >
-                  <JewelleryVisual
-                    piece={piece}
-                    enhanceClarity
-                    tightCrop
-                    className="w-full h-full max-w-[190px] max-h-[160px] transition-transform duration-300 group-hover:scale-105"
-                  />
+                  Open Live Studio
                 </button>
+              )}
+            </div>
+          </div>
 
-                {/* Product Metadata & Try On Action */}
-                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openPieceDetails(piece)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openPieceDetails(piece);
-                      }
-                    }}
-                    className="cursor-pointer"
+          {/* Navy-Blue & Gold Filter Panel */}
+          <div className="relative overflow-hidden rounded-2xl bg-[#091933] border border-[#1E3B6E] shadow-[0_14px_34px_rgba(9,25,51,0.16)] p-4 sm:p-5 sm:min-h-[168px] mb-7 text-white">
+            {/* Full-panel royal-blue silk satin backdrop covering the entire filter bar seamlessly */}
+            <div
+              aria-hidden="true"
+              data-testid="filter-panel-jewels-blend"
+              className="pointer-events-none absolute inset-0 overflow-hidden"
+            >
+              <img
+                src={filterShowcaseJewels}
+                alt=""
+                draggable={false}
+                className="w-full h-full object-cover object-center select-none"
+                style={{
+                  opacity: 0.96,
+                  filter: 'brightness(0.95) contrast(1.06) saturate(1.04)',
+                }}
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(90deg, rgba(9,25,51,0.52) 0%, rgba(9,25,51,0.28) 38%, rgba(9,25,51,0.12) 72%, rgba(9,25,51,0.24) 100%)',
+                }}
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(180deg, rgba(9,25,51,0.24) 0%, rgba(9,25,51,0.04) 50%, rgba(9,25,51,0.32) 100%)',
+                }}
+              />
+            </div>
+
+            <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
+              <CategoryFilter
+                selectedAudience={selectedAudience}
+                selectedSubcategory={selectedSubcategory}
+                selectedMetal={selectedMetal}
+                selectedBudget={selectedBudget}
+                selectedSort={selectedSort}
+                onSelectAudience={onSelectAudience}
+                onSelectSubcategory={onSelectSubcategory}
+                onSelectMetal={onSelectMetal}
+                onSelectBudget={onSelectBudget}
+                onSelectSort={onSelectSort}
+                audienceOptions={audienceOptions}
+                subcategoriesByAudience={subcategoriesByAudience}
+                metalOptions={metalOptions}
+                includeAllAudience
+              />
+            </div>
+          </div>
+        </AnimatedContent>
+
+        {/* Product Grid */}
+        {catalogLoading && totalCount === 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">
+            {[1, 2, 3, 4].map((skeleton) => (
+              <div
+                key={skeleton}
+                className="rounded-2xl bg-[#091933] border border-[#1E3B6E] p-4 animate-pulse"
+              >
+                <div className="aspect-[4/3] rounded-xl bg-white/10 mb-4" />
+                <div className="h-4 w-3/4 rounded bg-white/10 mb-2" />
+                <div className="h-3 w-1/3 rounded bg-white/10 mb-4" />
+                <div className="h-9 w-full rounded-full bg-white/10" />
+              </div>
+            ))}
+          </div>
+        ) : apiError && totalCount === 0 ? (
+          <div className="rounded-2xl bg-[#091933] border border-rose-400/35 p-10 text-center text-white">
+            <p className="text-lg font-semibold mb-1.5">Backend API Unavailable</p>
+            <p className="text-sm text-rose-200 max-w-lg mx-auto mb-5">{apiError}</p>
+            {onRetryCatalog && (
+              <button
+                type="button"
+                onClick={onRetryCatalog}
+                className="gold-shimmer-btn rounded-full px-6 py-2.5 text-xs font-semibold shadow"
+              >
+                <span className="relative z-10">Retry Connection</span>
+              </button>
+            )}
+          </div>
+        ) : pieces.length === 0 ? (
+          <div className="rounded-2xl bg-[#091933] border border-[#1E3B6E] p-10 text-center text-white">
+            <p className="text-lg font-semibold mb-1.5">No matching jewellery pieces found</p>
+            <p className="text-sm text-[#B7C3D7] mb-5">
+              Try clearing your search query or selecting another collection, category, or metal filter.
+            </p>
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="gold-shimmer-btn rounded-full px-6 py-2 text-xs font-semibold shadow"
+            >
+              <span className="relative z-10">Reset Filters</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">
+            {pieces.map((piece, idx) => {
+              const isSelected = selectedPiece?.id === piece.id;
+              const metalLabel = piece.metal || piece.metalType || 'Gold';
+              const genderLabel =
+                piece.gender || (piece.audience === 'mens' ? 'Male' : 'Female');
+
+              return (
+                <AnimatedContent
+                  key={`${selectedAudience}-${selectedSubcategory}-${selectedMetal}-${selectedBudget}-${selectedSort}-${piece.id}`}
+                  distance={100}
+                  direction="vertical"
+                  duration={0.8}
+                  ease="power3.out"
+                  blur={0}
+                  delay={(idx % 4) * 0.08}
+                  threshold={0.1}
+                  trigger={idx < 4 && (hasActiveFilter || introState !== 'visible') ? 'mount' : 'scroll'}
+                  once
+                  className="h-full"
+                >
+                  <ReflectiveCard
+                    as="article"
+                    width="100%"
+                    height="100%"
+                    theme="dark"
+                    tint="#6C98E8"
+                    metalness={1}
+                    roughness={0.3}
+                    blurStrength={6}
+                    shine={1}
+                    glare={0.5}
+                    grayscale={1}
+                    warp={0.6}
+                    warpScale={1}
+                    bevel={3}
+                    tiltStrength={12}
+                    radius={16}
+                    enableTilt
+                    intro={false}
+                    className={`group rounded-2xl transition-all duration-200 ${isSelected
+                      ? 'ring-2 ring-gold-300 shadow-[0_14px_34px_rgba(212,175,99,0.28)]'
+                      : 'hover:ring-1 hover:ring-gold-300/70'
+                      }`}
                   >
-                    <h2 className="font-sans text-[17px] font-semibold text-white leading-snug line-clamp-2 group-hover:text-gold-200 transition">
-                      {piece.name}
-                    </h2>
-                    {piece.itemCode && (
-                      <p className="text-[11px] font-medium tracking-[0.14em] uppercase text-gold-300 mt-1">
-                        {piece.itemCode}
-                      </p>
-                    )}
-                    <p className="text-xs text-[#B7C3D7] mt-1.5">
-                      {genderLabel} <span className="text-white/30 mx-1">|</span>{' '}
-                      {piece.category} <span className="text-white/30 mx-1">|</span>{' '}
-                      {metalLabel}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
+                    {/* Reflective Metallic Product Image Frame — click to open full image list */}
                     <button
                       type="button"
                       onClick={() => openPieceDetails(piece)}
-                      className="rounded-full py-2.5 px-3.5 text-xs font-semibold text-gold-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 transition shrink-0"
+                      aria-label={`View all images for ${piece.name}`}
+                      className="relative aspect-[4/3] w-full bg-[#061229]/45 border-b border-white/10 p-4 flex items-center justify-center overflow-hidden text-left"
                     >
-                      Image
+                      <JewelleryVisual
+                        piece={piece}
+                        enhanceClarity
+                        tightCrop
+                        className="w-full h-full max-w-[190px] max-h-[160px] transition-transform duration-300 group-hover:scale-105"
+                      />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onTryProduct(piece)}
-                      className="gold-shimmer-btn flex-1 rounded-full py-2.5 px-4 text-xs font-semibold tracking-wide shadow-[0_6px_18px_rgba(212,175,99,0.28)] hover:brightness-105 active:scale-[0.98] transition inline-flex items-center justify-center gap-1.5"
-                    >
-                      <span className="relative z-10">Try On</span>
-                      <span aria-hidden="true" className="relative z-10">→</span>
-                    </button>
-                  </div>
-                </div>
-              </ReflectiveCard>
-              </AnimatedContent>
-            );
-          })}
-        </div>
-      )}
 
-      {/* Full Image List Modal when opening a product card */}
-      {detailPiece && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Product images for ${detailPiece.name}`}
-          onClick={() => setDetailPiece(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050F21]/85 backdrop-blur-sm"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-[#091933] border border-gold-300/40 shadow-[0_28px_80px_rgba(0,0,0,0.55)] p-5 sm:p-6 text-white overflow-hidden"
-          >
-            <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
-              <div>
-                <div className="flex flex-wrap items-center gap-2 mb-1">
-                  {detailPiece.itemCode && (
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-gold-400/20 text-gold-200 border border-gold-300/40">
-                      {detailPiece.itemCode}
-                    </span>
-                  )}
-                  <span className="text-xs font-semibold text-gold-300">
-                    Total Images: {detailImages.length}
-                  </span>
-                </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-white">
-                  {detailPiece.name}
-                </h2>
-                <p className="text-xs text-[#B7C3D7] mt-1">
-                  {detailPiece.gender || (detailPiece.audience === 'mens' ? 'Male' : 'Female')} |{' '}
-                  {detailPiece.category} | {detailPiece.metal || detailPiece.metalType || 'Gold'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailPiece(null)}
-                className="rounded-full px-3.5 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 py-4 overflow-y-auto">
-              {/* Active Image Large Preview */}
-              <div className="md:col-span-6 rounded-xl bg-[#050F21] border border-white/10 p-4 flex flex-col items-center justify-center min-h-[240px]">
-                {(() => {
-                  const activeDetailImage = detailImages[activeImageIdx];
-                  if (!activeDetailImage) {
-                    return <JewelleryVisual piece={detailPiece} className="w-40 h-40" />;
-                  }
-                  const activeImgKey = getDetailImageKey(activeDetailImage, activeImageIdx);
-                  const activeFileName =
-                    (activeDetailImage.imagePath || '').split('/').pop() ||
-                    activeDetailImage.imagePath;
-                  if (brokenDetailImageKeys[activeImgKey]) {
-                    return (
+                    {/* Product Metadata & Try On Action */}
+                    <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
                       <div
-                        data-testid="detail-main-image-fallback"
-                        className="w-full h-full min-h-[200px] rounded-lg border border-amber-300/25 bg-white/[0.03] px-4 py-6 flex flex-col items-center justify-center text-center gap-2"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openPieceDetails(piece)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openPieceDetails(piece);
+                          }
+                        }}
+                        className="cursor-pointer"
                       >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          aria-hidden="true"
-                          className="w-10 h-10 text-amber-200/75"
-                        >
-                          <rect
-                            x="3"
-                            y="5"
-                            width="18"
-                            height="14"
-                            rx="2"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                          />
-                          <circle cx="8.5" cy="10" r="1.5" fill="currentColor" />
-                          <path
-                            d="M4.5 17l4.5-4.5 3.5 3.5 2.5-2.5L19.5 18"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                          <path
-                            d="M3 3l18 18"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <span className="text-xs font-medium text-amber-200">
-                          Image file missing on server
-                        </span>
-                        {activeFileName && (
-                          <span className="text-[11px] font-mono text-slate-400 break-all max-w-full">
-                            {activeFileName}
-                          </span>
+                        <h2 className="font-sans text-[17px] font-semibold text-white leading-snug line-clamp-2 group-hover:text-gold-200 transition">
+                          {piece.name}
+                        </h2>
+                        {piece.itemCode && (
+                          <p className="text-[11px] font-medium tracking-[0.14em] uppercase text-gold-300 mt-1">
+                            {piece.itemCode}
+                          </p>
+                        )}
+                        <p className="text-xs text-[#B7C3D7] mt-1.5">
+                          {genderLabel} <span className="text-white/30 mx-1">|</span>{' '}
+                          {piece.category} <span className="text-white/30 mx-1">|</span>{' '}
+                          {metalLabel}
+                        </p>
+                        {piece.formattedPrice ? (
+                          <p className="text-[15px] font-semibold text-gold-300 mt-2">
+                            {piece.formattedPrice}
+                          </p>
+                        ) : (
+                          <p className="text-xs italic text-[#94A3B8] mt-2">
+                            {PRICE_ON_REQUEST_LABEL}
+                          </p>
                         )}
                       </div>
-                    );
-                  }
-                  return (
-                    <img
-                      key={activeImgKey}
-                      src={resolveImageUrl(activeDetailImage.imagePath)}
-                      alt={`${detailPiece.name} preview`}
-                      onError={() => markDetailImageBroken(activeImgKey)}
-                      style={{ filter: 'brightness(1.12) contrast(1.08) saturate(1.10)' }}
-                      className="w-full max-h-[250px] object-contain"
-                    />
-                  );
-                })()}
-              </div>
 
-              {/* Full List of All Product Images */}
-              <div className="md:col-span-6 flex flex-col justify-between gap-4">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openPieceDetails(piece)}
+                          className="rounded-full py-2.5 px-3.5 text-xs font-semibold text-gold-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 transition shrink-0"
+                        >
+                          Image
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onTryProduct(piece)}
+                          className="gold-shimmer-btn flex-1 rounded-full py-2.5 px-4 text-xs font-semibold tracking-wide shadow-[0_6px_18px_rgba(212,175,99,0.28)] hover:brightness-105 active:scale-[0.98] transition inline-flex items-center justify-center gap-1.5"
+                        >
+                          <span className="relative z-10">Try On</span>
+                          <span aria-hidden="true" className="relative z-10">→</span>
+                        </button>
+                      </div>
+                    </div>
+                  </ReflectiveCard>
+                </AnimatedContent>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Full Image List Modal when opening a product card */}
+        {detailPiece && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Product images for ${detailPiece.name}`}
+            onClick={() => setDetailPiece(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050F21]/85 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-[#091933] border border-gold-300/40 shadow-[0_28px_80px_rgba(0,0,0,0.55)] p-5 sm:p-6 text-white overflow-hidden"
+            >
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
                 <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-300 mb-2.5">
-                    Full Image List ({detailImages.length})
-                  </h3>
-                  {detailImages.length === 0 ? (
-                    <p className="text-xs text-slate-300 rounded-xl bg-white/[0.04] border border-white/10 p-4">
-                      No uploaded database images yet for this piece.
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    {detailPiece.itemCode && (
+                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-gold-400/20 text-gold-200 border border-gold-300/40">
+                        {detailPiece.itemCode}
+                      </span>
+                    )}
+                    <span className="text-xs font-semibold text-gold-300">
+                      Total Images: {detailImages.length}
+                    </span>
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-white">
+                    {detailPiece.name}
+                  </h2>
+                  <p className="text-xs text-[#B7C3D7] mt-1">
+                    {detailPiece.gender || (detailPiece.audience === 'mens' ? 'Male' : 'Female')} |{' '}
+                    {detailPiece.category} | {detailPiece.metal || detailPiece.metalType || 'Gold'}
+                  </p>
+                  {detailPiece.formattedPrice ? (
+                    <p className="text-lg font-semibold text-gold-300 mt-1.5">
+                      {detailPiece.formattedPrice}
                     </p>
                   ) : (
-                    <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                      {detailImages.map((img, idx) => {
-                        const isActive = idx === activeImageIdx;
-                        const imgKey = getDetailImageKey(img, idx);
-                        const isThumbBroken = Boolean(brokenDetailImageKeys[imgKey]);
-                        const fileName =
-                          (img.imagePath || '').split('/').pop() || img.imagePath;
-                        return (
-                          <button
-                            key={img.imageId || idx}
-                            type="button"
-                            onClick={() => setActiveImageIdx(idx)}
-                            className={`w-full rounded-xl p-2.5 border text-left flex items-center gap-3 transition ${
-                              isActive
-                                ? 'bg-[#102A52] border-gold-300'
-                                : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
-                            }`}
-                          >
-                            {isThumbBroken ? (
-                              <span
-                                data-testid={`detail-thumb-fallback-${idx}`}
-                                className="w-12 h-12 rounded-lg bg-[#050F21] border border-amber-300/30 flex items-center justify-center p-1 shrink-0 text-[9px] font-medium leading-tight text-amber-200 text-center"
-                              >
-                                Image missing
-                              </span>
-                            ) : (
-                              <img
-                                src={resolveImageUrl(img.imagePath)}
-                                alt={`${detailPiece.name} #${idx + 1}`}
-                                onError={() => markDetailImageBroken(imgKey)}
-                                className="w-12 h-12 rounded-lg bg-[#050F21] object-contain p-1 shrink-0"
-                              />
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-semibold text-white">
-                                  Image #{idx + 1}
-                                </span>
-                                {img.isPrimary && (
-                                  <span className="text-[10px] font-semibold uppercase text-gold-300">
-                                    Primary
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] font-mono text-slate-300 truncate">
-                                {fileName}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <p className="text-sm italic text-[#94A3B8] mt-1.5">
+                      {PRICE_ON_REQUEST_LABEL}
+                    </p>
                   )}
                 </div>
-
                 <button
                   type="button"
-                  onClick={() => {
-                    const target = detailPiece;
-                    setDetailPiece(null);
-                    onTryProduct(target);
-                  }}
-                  className="gold-shimmer-btn w-full rounded-full py-2.5 px-5 text-xs font-semibold shadow"
+                  onClick={() => setDetailPiece(null)}
+                  className="rounded-full px-3.5 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white"
                 >
-                  <span className="relative z-10">Try On This Piece →</span>
+                  Close
                 </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 py-4 overflow-y-auto">
+                {/* Active Image Large Preview */}
+                <div className="md:col-span-6 rounded-xl bg-[#050F21] border border-white/10 p-4 flex flex-col items-center justify-center min-h-[240px]">
+                  {(() => {
+                    const activeDetailImage = detailImages[activeImageIdx];
+                    if (!activeDetailImage) {
+                      return <JewelleryVisual piece={detailPiece} className="w-40 h-40" />;
+                    }
+                    const activeImgKey = getDetailImageKey(activeDetailImage, activeImageIdx);
+                    const activeFileName =
+                      (activeDetailImage.imagePath || '').split('/').pop() ||
+                      activeDetailImage.imagePath;
+                    if (brokenDetailImageKeys[activeImgKey]) {
+                      return (
+                        <div
+                          data-testid="detail-main-image-fallback"
+                          className="w-full h-full min-h-[200px] rounded-lg border border-amber-300/25 bg-white/[0.03] px-4 py-6 flex flex-col items-center justify-center text-center gap-2"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            aria-hidden="true"
+                            className="w-10 h-10 text-amber-200/75"
+                          >
+                            <rect
+                              x="3"
+                              y="5"
+                              width="18"
+                              height="14"
+                              rx="2"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                            />
+                            <circle cx="8.5" cy="10" r="1.5" fill="currentColor" />
+                            <path
+                              d="M4.5 17l4.5-4.5 3.5 3.5 2.5-2.5L19.5 18"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M3 3l18 18"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          <span className="text-xs font-medium text-amber-200">
+                            Image file missing on server
+                          </span>
+                          {activeFileName && (
+                            <span className="text-[11px] font-mono text-slate-400 break-all max-w-full">
+                              {activeFileName}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    }
+                    return (
+                      <img
+                        key={activeImgKey}
+                        src={resolveImageUrl(activeDetailImage.imagePath)}
+                        alt={`${detailPiece.name} preview`}
+                        onError={() => markDetailImageBroken(activeImgKey)}
+                        style={{ filter: 'brightness(1.12) contrast(1.08) saturate(1.10)' }}
+                        className="w-full max-h-[250px] object-contain"
+                      />
+                    );
+                  })()}
+                </div>
+
+                {/* Full List of All Product Images */}
+                <div className="md:col-span-6 flex flex-col justify-between gap-4">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-300 mb-2.5">
+                      Full Image List ({detailImages.length})
+                    </h3>
+                    {detailImages.length === 0 ? (
+                      <p className="text-xs text-slate-300 rounded-xl bg-white/[0.04] border border-white/10 p-4">
+                        No uploaded database images yet for this piece.
+                      </p>
+                    ) : (
+                      <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                        {detailImages.map((img, idx) => {
+                          const isActive = idx === activeImageIdx;
+                          const imgKey = getDetailImageKey(img, idx);
+                          const isThumbBroken = Boolean(brokenDetailImageKeys[imgKey]);
+                          const fileName =
+                            (img.imagePath || '').split('/').pop() || img.imagePath;
+                          return (
+                            <button
+                              key={img.imageId || idx}
+                              type="button"
+                              onClick={() => setActiveImageIdx(idx)}
+                              className={`w-full rounded-xl p-2.5 border text-left flex items-center gap-3 transition ${isActive
+                                ? 'bg-[#102A52] border-gold-300'
+                                : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
+                                }`}
+                            >
+                              {isThumbBroken ? (
+                                <span
+                                  data-testid={`detail-thumb-fallback-${idx}`}
+                                  className="w-12 h-12 rounded-lg bg-[#050F21] border border-amber-300/30 flex items-center justify-center p-1 shrink-0 text-[9px] font-medium leading-tight text-amber-200 text-center"
+                                >
+                                  Image missing
+                                </span>
+                              ) : (
+                                <img
+                                  src={resolveImageUrl(img.imagePath)}
+                                  alt={`${detailPiece.name} #${idx + 1}`}
+                                  onError={() => markDetailImageBroken(imgKey)}
+                                  className="w-12 h-12 rounded-lg bg-[#050F21] object-contain p-1 shrink-0"
+                                />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-semibold text-white">
+                                    Image #{idx + 1}
+                                  </span>
+                                  {img.isPrimary && (
+                                    <span className="text-[10px] font-semibold uppercase text-gold-300">
+                                      Primary
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-mono text-slate-300 truncate">
+                                  {fileName}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailPiece;
+                      setDetailPiece(null);
+                      onTryProduct(target);
+                    }}
+                    className="gold-shimmer-btn w-full rounded-full py-2.5 px-5 text-xs font-semibold shadow"
+                  >
+                    <span className="relative z-10">Try On This Piece →</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
       </div>
     </section>
   );

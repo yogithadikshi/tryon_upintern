@@ -1,5 +1,5 @@
 import React from 'react';
-import { filterJewelleryPieces } from '../data/jewellery';
+import { filterJewelleryPieces, PRICE_ON_REQUEST_LABEL } from '../data/jewellery';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 
@@ -155,8 +155,14 @@ export default function CollectionModal({
                       {piece.name}
                     </h3>
                     <p className="text-xs text-[#B7C3D7] truncate">{piece.karat}</p>
-                    {piece.price && (
-                      <p className="text-sm font-semibold text-gold-400 mt-1.5">{piece.price}</p>
+                    {piece.formattedPrice ? (
+                      <p className="text-sm font-semibold text-gold-400 mt-1.5">
+                        {piece.formattedPrice}
+                      </p>
+                    ) : (
+                      <p className="text-xs italic text-[#94A3B8] mt-1.5">
+                        {PRICE_ON_REQUEST_LABEL}
+                      </p>
                     )}
                   </div>
                 </div>
@@ -177,6 +183,15 @@ export default function CollectionModal({
                 {selectedPiece.itemCode ? ` (${selectedPiece.itemCode})` : ''}
               </p>
               <p className="text-sm font-semibold text-white truncate">{selectedPiece.name}</p>
+              {selectedPiece.formattedPrice ? (
+                <p className="text-xs font-semibold text-gold-300 mt-0.5">
+                  {selectedPiece.formattedPrice}
+                </p>
+              ) : (
+                <p className="text-xs italic text-[#94A3B8] mt-0.5">
+                  {PRICE_ON_REQUEST_LABEL}
+                </p>
+              )}
               {selectedPiece.description && (
                 <p className="text-xs text-[#B7C3D7] truncate">{selectedPiece.description}</p>
               )}
