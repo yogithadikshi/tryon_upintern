@@ -8,6 +8,11 @@ import {
   filterJewelleryPieces,
   formatInrPrice,
   getDisplayPrice,
+  getTryOnZoneForCategory,
+  isExcludedCategoryName,
+  mapCategoryToSvgType,
+  mapMetalToFinish,
+  normalizeAudienceKey,
   normalizeBackendProduct,
   sortJewelleryPieces,
 } from './data/jewellery';
@@ -3223,6 +3228,15 @@ test('AnimatedContent enables scroll-based vertical reveal across collection hea
   expect(screen.getByText(/Catalog & Asset Manager/i)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /DIKSHI/i }));
   expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
+});
+
+test('jewellery data helpers safely handle missing and non-string values', () => {
+  expect(isExcludedCategoryName(null)).toBe(false);
+  expect(mapMetalToFinish(null)).toBe('yellow');
+  expect(mapCategoryToSvgType(undefined)).toBe('necklace');
+  expect(getTryOnZoneForCategory(null)).toBe('manual');
+  expect(normalizeAudienceKey(null)).toBe('womens');
+  expect(filterJewelleryPieces(null, { search: null })).toEqual([]);
 });
 
 test('formatInrPrice, budget boundary filtering, and price sorting handle INR and unpriced products cleanly', () => {

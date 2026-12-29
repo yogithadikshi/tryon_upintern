@@ -1,6 +1,10 @@
 import React from 'react';
 import { resolveImageUrl } from '../services/api';
 
+function normalizeText(value = '') {
+  return typeof value === 'string' ? value : String(value ?? '');
+}
+
 export const EXCLUDED_CATEGORY_NAMES = new Set([
   'anklet',
   'anklets',
@@ -11,7 +15,7 @@ export const EXCLUDED_CATEGORY_NAMES = new Set([
 ]);
 
 export function isExcludedCategoryName(categoryName = '') {
-  return EXCLUDED_CATEGORY_NAMES.has(categoryName.trim().toLowerCase());
+  return EXCLUDED_CATEGORY_NAMES.has(normalizeText(categoryName).trim().toLowerCase());
 }
 
 export function isCategoryAllowedForAudience(audienceOrGenderName = '', categoryName = '') {
@@ -70,12 +74,12 @@ export const METAL_OPTIONS = ['All', 'Yellow Gold', 'White Gold', 'Antique Gold'
 export const PRICE_ON_REQUEST_LABEL = 'Price on Request';
 
 export const BUDGET_SEGMENTS = [
-  { id: 'all', label: 'All Budgets', shortLabel: 'All', rangeLabel: null, min: null, max: null },
-  { id: 'budget', label: 'Budget', shortLabel: 'Budget', rangeLabel: '₹1,000 – ₹10,000', min: 1000, max: 10000 },
-  { id: 'affordable', label: 'Affordable', shortLabel: 'Affordable', rangeLabel: '₹10,001 – ₹25,000', min: 10001, max: 25000 },
-  { id: 'premium', label: 'Premium', shortLabel: 'Premium', rangeLabel: '₹25,001 – ₹50,000', min: 25001, max: 50000 },
-  { id: 'luxury', label: 'Luxury', shortLabel: 'Luxury', rangeLabel: '₹50,001 – ₹1,00,000', min: 50001, max: 100000 },
-  { id: 'exclusive', label: 'Exclusive', shortLabel: 'Exclusive', rangeLabel: '₹1,00,001 – ₹2,00,000', min: 100001, max: 200000 },
+  { id: 'all', label: 'All', shortLabel: 'All', rangeLabel: null, min: null, max: null },
+  { id: 'budget', label: '₹1,000 – ₹10,000', shortLabel: '₹1,000 – ₹10,000', rangeLabel: '₹1,000 – ₹10,000', min: 1000, max: 10000 },
+  { id: 'affordable', label: '₹10,001 – ₹25,000', shortLabel: '₹10,001 – ₹25,000', rangeLabel: '₹10,001 – ₹25,000', min: 10001, max: 25000 },
+  { id: 'premium', label: '₹25,001 – ₹50,000', shortLabel: '₹25,001 – ₹50,000', rangeLabel: '₹25,001 – ₹50,000', min: 25001, max: 50000 },
+  { id: 'luxury', label: '₹50,001 – ₹1,00,000', shortLabel: '₹50,001 – ₹1,00,000', rangeLabel: '₹50,001 – ₹1,00,000', min: 50001, max: 100000 },
+  { id: 'exclusive', label: '₹1,00,001 – ₹2,00,000', shortLabel: '₹1,00,001 – ₹2,00,000', rangeLabel: '₹1,00,001 – ₹2,00,000', min: 100001, max: 200000 },
 ];
 
 export const PRICE_SORT_OPTIONS = [
@@ -93,7 +97,16 @@ const INR_FORMATTER = new Intl.NumberFormat('en-IN', {
 
 export function parseValidPrice(price) {
   if (price === null || price === undefined || price === '') return null;
-  const num = Number(price);
+  if (typeof price !== 'number' && typeof price !== 'string') return null;
+
+  let value = price;
+  if (typeof value === 'string') {
+    value = value.trim();
+    if (!value) return null;
+    value = value.replace(/^(?:₹|INR|\$)\s*/i, '').replace(/,/g, '');
+  }
+
+  const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) return null;
   return num;
 }
@@ -116,7 +129,7 @@ const FINISH_PALETTES = {
 };
 
 export function mapMetalToFinish(metalType = '') {
-  const m = metalType.toLowerCase();
+  const m = normalizeText(metalType).toLowerCase();
   if (m.includes('rose')) return 'rose';
   if (m.includes('silver') || m.includes('white') || m.includes('platinum') || m.includes('diamond')) {
     return 'white';
@@ -126,7 +139,7 @@ export function mapMetalToFinish(metalType = '') {
 }
 
 export function mapCategoryToSvgType(category = '') {
-  const c = category.toLowerCase();
+  const c = normalizeText(category).toLowerCase();
   if (c.includes('haram')) return 'haram';
   if (c.includes('dollar')) return 'dollar-chain';
   if (c.includes('maang') || c.includes('tikka')) return 'maang-tikka';
@@ -141,7 +154,7 @@ export function mapCategoryToSvgType(category = '') {
 }
 
 export function getTryOnZoneForCategory(category = '') {
-  const c = category.toLowerCase();
+  const c = normalizeText(category).toLowerCase();
   if (c.includes('ear') || c.includes('stud')) return 'earrings';
   if (c.includes('nose')) return 'nosepin';
   if (c.includes('maang') || c.includes('tikka')) return 'maang-tikka';
@@ -174,7 +187,7 @@ export function getDefaultPosForCategory(category = '') {
 }
 
 export function normalizeAudienceKey(genderName = '') {
-  const g = genderName.trim().toLowerCase();
+  const g = normalizeText(genderName).trim().toLowerCase();
   if (g === 'female' || g === "women's" || g === 'womens' || g === 'women') return 'womens';
   if (g === 'male' || g === "men's" || g === 'mens' || g === 'men') return 'mens';
   return g || 'womens';
@@ -192,22 +205,30 @@ export function filterJewelleryPieces(
   pieces,
   { audience = 'all', category = 'All', metal = 'All', budget = 'all', search = '' } = {}
 ) {
-  const query = search.trim().toLowerCase();
+  if (!Array.isArray(pieces)) {
+    return [];
+  }
+
+  const query = normalizeText(search).trim().toLowerCase();
+  const metalFilter = normalizeText(metal).trim();
   const activeBudget =
     budget && budget !== 'all'
       ? BUDGET_SEGMENTS.find((seg) => seg.id === budget) || null
       : null;
 
   return pieces.filter((piece) => {
+    if (!piece) {
+      return false;
+    }
     if (audience && audience !== 'all' && piece.audience !== audience) {
       return false;
     }
     if (category && category !== 'All' && piece.category !== category) {
       return false;
     }
-    if (metal && metal !== 'All') {
-      const pieceMetal = piece.metalType || piece.metal || '';
-      if (pieceMetal.toLowerCase() !== metal.toLowerCase()) {
+    if (metalFilter && metalFilter !== 'All') {
+      const pieceMetal = normalizeText(piece.metalType || piece.metal || '').trim();
+      if (pieceMetal.toLowerCase() !== metalFilter.toLowerCase()) {
         return false;
       }
     }
@@ -380,7 +401,8 @@ export function renderJewellerySvg(type, finish = 'yellow', className = 'w-28 h-
 }
 
 export function normalizeBackendProduct(product, genderCategories = []) {
-  const matchedGc = genderCategories.find(
+  const categories = Array.isArray(genderCategories) ? genderCategories : [];
+  const matchedGc = categories.find(
     (gc) => gc.genderCategoryId === product.genderCategoryId
   );
   const genderName = product.gender || matchedGc?.genderName || 'Female';
@@ -399,7 +421,7 @@ export function normalizeBackendProduct(product, genderCategories = []) {
     product.images?.[0]?.imagePath ||
     null;
 
-  const numericPrice = parseValidPrice(product.price);
+  const numericPrice = parseValidPrice(product.price ?? product.Price);
 
   return {
     id: product.productId,
