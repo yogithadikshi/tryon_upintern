@@ -6,6 +6,7 @@ import TryOnStudio from './components/TryOnStudio';
 import CollectionModal from './components/CollectionModal';
 import CatalogAdmin from './components/CatalogAdmin';
 import ParticleRays from './components/ParticleRays';
+import DikshiAssistant from './components/DikshiAssistant';
 import {
   AUDIENCE_CATEGORIES,
   filterJewelleryPieces,
@@ -52,6 +53,7 @@ export default function App() {
   const [selectedPiece, setSelectedPiece] = useState(null);
   const [mirrorModalMode, setMirrorModalMode] = useState(null); // null | 'camera' | 'capture' | 'upload'
   const [hasPlayedOpeningShowcase, setHasPlayedOpeningShowcase] = useState(false);
+  const [collectionDetailOpen, setCollectionDetailOpen] = useState(false);
 
   useEffect(() => {
     if (
@@ -66,6 +68,11 @@ export default function App() {
       setHasPlayedOpeningShowcase(true);
     }
   }, [activePage, selectedAudience, selectedSubcategory, selectedMetal, selectedBudget, selectedSort, searchQuery]);
+
+  useEffect(() => {
+    if (activePage !== 'collection') setCollectionDetailOpen(false);
+  }, [activePage]);
+
   const [uploadedImage, setUploadedImage] = useState(null);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const fileInputRef = useRef(null);
@@ -219,7 +226,34 @@ export default function App() {
     setSelectedMetal('All');
     setCollectionOpen(false);
     setMirrorModalMode(null);
+    setCollectionDetailOpen(false);
     setActivePage('try-on');
+  };
+
+  const handleViewAssistantProduct = (product) => {
+    const piece = normalizeBackendProduct(product, rawGenderCategories);
+    setCatalogPieces((current) => {
+      if (current.some((item) => String(item.productId) === String(piece.productId))) {
+        return current;
+      }
+      return [piece, ...current];
+    });
+    setSelectedAudience(piece.audience || 'all');
+    setSelectedSubcategory(piece.category || 'All');
+    setSelectedMetal('All');
+    setSelectedBudget('all');
+    setSelectedSort('default');
+    setSearchQuery(piece.name || piece.itemCode || '');
+    setSelectedPiece(null);
+    setCollectionOpen(false);
+    setMirrorModalMode(null);
+    setCollectionDetailOpen(false);
+    setActivePage('collection');
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById('collection-catalogue')
+        ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   const handleTryProductFromAdmin = (rawProduct) => {
@@ -282,6 +316,7 @@ export default function App() {
 
   const handleHeaderTabSelect = (tabId) => {
     setMirrorModalMode(null);
+    setCollectionDetailOpen(false);
     if (tabId === 'collection') {
       setSelectedAudience('all');
       setSelectedSubcategory('All');
@@ -384,6 +419,7 @@ export default function App() {
             onResetFilters={handleResetFilters}
             selectedPiece={selectedPiece}
             onTryProduct={handleTryProductFromCollection}
+            onDetailModalChange={setCollectionDetailOpen}
             skipOpeningOnMount={hasPlayedOpeningShowcase}
             onOpeningShowcaseDismissed={() => setHasPlayedOpeningShowcase(true)}
             onOpenLiveStudio={() => {
@@ -504,6 +540,20 @@ export default function App() {
           setActivePage('try-on');
         }}
       />
+
+      {activePage === 'collection' &&
+        !collectionOpen &&
+        !mirrorModalMode &&
+        !collectionDetailOpen && (
+          <DikshiAssistant
+            onTryProduct={(product) =>
+              handleTryProductFromCollection(
+                normalizeBackendProduct(product, rawGenderCategories)
+              )
+            }
+            onViewProduct={handleViewAssistantProduct}
+          />
+        )}
     </div>
   );
 }

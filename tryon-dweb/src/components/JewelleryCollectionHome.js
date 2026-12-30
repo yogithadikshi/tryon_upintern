@@ -41,6 +41,7 @@ export default function JewelleryCollectionHome({
   onOpenTryOnMirror,
   skipOpeningOnMount = false,
   onOpeningShowcaseDismissed,
+  onDetailModalChange,
 }) {
   const [detailPiece, setDetailPiece] = useState(null);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
@@ -211,7 +212,12 @@ export default function JewelleryCollectionHome({
     const primaryIdx = imgs.findIndex((img) => img.isPrimary);
     setActiveImageIdx(primaryIdx >= 0 ? primaryIdx : 0);
     setBrokenDetailImageKeys({});
+    onDetailModalChange?.(true);
     setDetailPiece(piece);
+  };
+  const closePieceDetails = () => {
+    setDetailPiece(null);
+    onDetailModalChange?.(false);
   };
   const hasActiveFilter =
     selectedAudience !== 'all' ||
@@ -561,7 +567,7 @@ export default function JewelleryCollectionHome({
             role="dialog"
             aria-modal="true"
             aria-label={`Product images for ${detailPiece.name}`}
-            onClick={() => setDetailPiece(null)}
+            onClick={closePieceDetails}
             className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050F21]/85 backdrop-blur-sm"
           >
             <div
@@ -599,7 +605,7 @@ export default function JewelleryCollectionHome({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDetailPiece(null)}
+                  onClick={closePieceDetails}
                   className="rounded-full px-3.5 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white"
                 >
                   Close
@@ -747,7 +753,7 @@ export default function JewelleryCollectionHome({
                     type="button"
                     onClick={() => {
                       const target = detailPiece;
-                      setDetailPiece(null);
+                      closePieceDetails();
                       onTryProduct(target);
                     }}
                     className="gold-shimmer-btn w-full rounded-full py-2.5 px-5 text-xs font-semibold shadow"

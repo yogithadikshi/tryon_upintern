@@ -154,3 +154,11 @@ export const productImagesApi = {
       method: 'DELETE',
     }),
 };
+
+export const assistantApi = {
+  chat: (data) =>
+    request('/api/assistant/chat', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+};

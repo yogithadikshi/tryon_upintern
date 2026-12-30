@@ -19,6 +19,19 @@ builder.Services.AddDbContext<ApplicationDbContext>(o =>
 builder.Services.AddSingleton<OnnxBackgroundRemovalService>();
 builder.Services.AddSingleton<IBackgroundRemovalService>(sp => sp.GetRequiredService<OnnxBackgroundRemovalService>());
 builder.Services.AddHostedService<OnnxWarmupService>();
+builder.Services.AddHttpClient<ISarvamSpeechToTextService, SarvamSpeechToTextService>(client =>
+{
+    client.BaseAddress = new Uri(
+        builder.Configuration["Assistant:Sarvam:BaseUrl"] ?? "https://api.sarvam.ai/");
+    client.Timeout = TimeSpan.FromSeconds(60);
+});
+builder.Services.AddHttpClient<IGeminiAssistantService, GeminiAssistantService>(client =>
+{
+    client.BaseAddress = new Uri(
+        builder.Configuration["Assistant:Gemini:BaseUrl"] ?? "https://generativelanguage.googleapis.com/");
+    client.Timeout = TimeSpan.FromSeconds(60);
+});
+builder.Services.AddScoped<IAssistantCatalogService, AssistantCatalogService>();
 builder.Services.AddCors(o => o.AddPolicy("Frontend", p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 var app = builder.Build();
 if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
