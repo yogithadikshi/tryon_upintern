@@ -173,10 +173,10 @@ public sealed class AssistantController(
         CancellationToken cancellationToken,
         string? transcript = null)
     {
-        string reply;
+        AssistantGeneratedResponse generatedResponse;
         try
         {
-            reply = await gemini.GenerateReplyAsync(
+            generatedResponse = await gemini.GenerateReplyAsync(
                 customerMessage,
                 extraction,
                 result,
@@ -187,22 +187,30 @@ public sealed class AssistantController(
             return ProviderFailure(exception);
         }
 
+        var productsById = result.Products.ToDictionary(product => product.ProductId);
+        var rankedIds = generatedResponse.RecommendedProductIds
+            .Where(productsById.ContainsKey)
+            .Distinct()
+            .ToArray();
+        var products = rankedIds
+            .Select(productId => productsById[productId])
+            .ToArray();
         var language = result.Context.Language ?? "Unknown";
-        var context = result.Products.Count > 0
+        var context = products.Length > 0
             ? result.Context with
             {
-                PreviousProductIds = result.Products
+                PreviousProductIds = products
                     .Select(product => product.ProductId)
                     .ToArray()
             }
             : result.Context;
         return Ok(new AssistantChatResponse(
-            reply,
+            generatedResponse.Reply,
             language,
             context,
             result.ClarificationRequired,
             result.TotalMatches,
-            result.Products,
+            products,
             transcript));
     }
 

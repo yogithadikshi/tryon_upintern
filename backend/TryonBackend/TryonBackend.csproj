@@ -17,4 +17,7 @@
   <ItemGroup>
     <Compile Remove="Tests/**/*.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TryonBackend.OfflineTests" />
+  </ItemGroup>
 </Project>

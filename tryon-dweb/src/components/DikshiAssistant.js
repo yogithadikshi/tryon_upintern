@@ -12,6 +12,7 @@ const COPY = {
     retry: 'Retry',
     loading: 'Finding jewellery for you...',
     resultCount: (shown, total) => `Showing ${shown} of ${total} matching products.`,
+    priceOnRequest: PRICE_ON_REQUEST_LABEL,
     tryProduct: 'Try This Product',
     viewCollection: 'View in Collection',
     imageUnavailable: 'Image unavailable',
@@ -25,9 +26,24 @@ const COPY = {
     retry: 'மீண்டும் முயற்சி',
     loading: 'உங்களுக்கான நகைகளைத் தேடுகிறேன்...',
     resultCount: (shown, total) => `${total} பொருட்களில் ${shown} மட்டும் காட்டப்படுகிறது.`,
+    priceOnRequest: 'விலையை கேட்டு தெரிந்துகொள்ளவும்',
     tryProduct: 'இந்த நகையை முயற்சிக்கவும்',
     viewCollection: 'தொகுப்பில் பார்க்கவும்',
     imageUnavailable: 'படம் கிடைக்கவில்லை',
+  },
+  tl: {
+    subtitle: 'Ungal language-la jewellery shopping',
+    intro: 'Style, metal, budget illa yarukku nu solli jewellery pathi kelunga.',
+    placeholder: 'Message type pannunga...',
+    send: 'Anuppu',
+    close: 'Chat close pannunga',
+    retry: 'Meendum try pannunga',
+    loading: 'Ungalukkaana jewellery theduren...',
+    resultCount: (shown, total) => `${total} products-la ${shown} kaamikappadudhu.`,
+    priceOnRequest: 'Vilai ketu therinjikonga',
+    tryProduct: 'Indha jewellery try pannunga',
+    viewCollection: 'Collection-la paarunga',
+    imageUnavailable: 'Image kidaikkala',
   },
   hi: {
     subtitle: 'आपकी भाषा में आभूषण खरीदारी',
@@ -38,20 +54,24 @@ const COPY = {
     retry: 'फिर से कोशिश करें',
     loading: 'आपके लिए आभूषण खोज रहे हैं...',
     resultCount: (shown, total) => `${total} में से ${shown} उत्पाद दिखाए जा रहे हैं।`,
+    priceOnRequest: 'कीमत जानने के लिए पूछें',
     tryProduct: 'यह उत्पाद आज़माएँ',
     viewCollection: 'कलेक्शन में देखें',
     imageUnavailable: 'तस्वीर उपलब्ध नहीं है',
   },
 };
 
-function getLanguageKey(language) {
+function getLanguageKey(language, message = '') {
   const value = String(language || '').trim().toLowerCase();
+  if (value === 'tl' || value.includes('tanglish')) return 'tl';
   if (
     value === 'ta' ||
     value.startsWith('ta-') ||
     value.includes('tamil') ||
     value.includes('தமிழ்')
   ) {
+    const input = String(message || '');
+    if (!/[\u0B80-\u0BFF]/.test(input) && /[a-z]/i.test(input)) return 'tl';
     return 'ta';
   }
   if (
@@ -75,12 +95,12 @@ function getProductImage(product) {
   );
 }
 
-function formatProductPrice(price) {
+function formatProductPrice(price, priceOnRequestLabel) {
   if (price === null || price === undefined || price === '') {
-    return PRICE_ON_REQUEST_LABEL;
+    return priceOnRequestLabel;
   }
   const value = Number(price);
-  if (!Number.isFinite(value)) return PRICE_ON_REQUEST_LABEL;
+  if (!Number.isFinite(value)) return priceOnRequestLabel;
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
@@ -114,7 +134,7 @@ function ProductCard({ product, labels, onTryProduct, onViewProduct }) {
             {[product.category, product.metalType, product.gender].filter(Boolean).join(' · ')}
           </p>
           <p className="mt-1 text-sm font-semibold text-[#E5BE69]">
-            {formatProductPrice(product.price)}
+            {formatProductPrice(product.price, labels.priceOnRequest)}
           </p>
         </div>
       </div>
@@ -194,7 +214,11 @@ export default function DikshiAssistant({ onTryProduct, onViewProduct }) {
       }
 
       setContext(response.context || null);
-      if (response.language) setLanguage(response.language);
+      const responseLanguageKey = getLanguageKey(
+        response.language || language,
+        trimmedMessage
+      );
+      if (response.language) setLanguage(responseLanguageKey);
       setFailedMessage('');
       setMessages((current) => [
         ...current,
@@ -202,6 +226,7 @@ export default function DikshiAssistant({ onTryProduct, onViewProduct }) {
           id: ++messageIdRef.current,
           role: 'assistant',
           text: response.reply,
+          languageKey: responseLanguageKey,
           products: Array.isArray(response.products) ? response.products : [],
           totalMatches: Number.isInteger(response.totalMatches) && response.totalMatches >= 0
             ? response.totalMatches
@@ -288,41 +313,44 @@ export default function DikshiAssistant({ onTryProduct, onViewProduct }) {
                   {labels.intro}
                 </p>
               )}
-              {messages.map((message) => (
-                <div
-                  key={message.id}
-                  className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
+              {messages.map((message) => {
+                const messageLabels = COPY[message.languageKey || getLanguageKey(language)];
+                return (
                   <div
-                    className={`max-w-[92%] rounded-2xl px-4 py-3 ${
-                      message.role === 'user'
-                        ? 'rounded-br-sm bg-[#C88E24] text-[#091933]'
-                        : 'rounded-tl-sm bg-white/[0.08] text-[#E4EAF3]'
-                    }`}
+                    key={message.id}
+                    className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
-                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                      {message.text}
-                    </p>
-                    {message.totalMatches > 0 && (
-                      <p className="mt-2 text-xs text-[#B7C3D7]">
-                        {labels.resultCount(
-                          message.products?.length || 0,
-                          message.totalMatches
-                        )}
+                    <div
+                      className={`max-w-[92%] rounded-2xl px-4 py-3 ${
+                        message.role === 'user'
+                          ? 'rounded-br-sm bg-[#C88E24] text-[#091933]'
+                          : 'rounded-tl-sm bg-white/[0.08] text-[#E4EAF3]'
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                        {message.text}
                       </p>
-                    )}
-                    {message.products?.map((product) => (
-                      <ProductCard
-                        key={product.productId}
-                        product={product}
-                        labels={labels}
-                        onTryProduct={handleTryProduct}
-                        onViewProduct={handleViewProduct}
-                      />
-                    ))}
+                      {message.totalMatches > 0 && (
+                        <p className="mt-2 text-xs text-[#B7C3D7]">
+                          {messageLabels.resultCount(
+                            message.products?.length || 0,
+                            message.totalMatches
+                          )}
+                        </p>
+                      )}
+                      {message.products?.map((product) => (
+                        <ProductCard
+                          key={product.productId}
+                          product={product}
+                          labels={messageLabels}
+                          onTryProduct={handleTryProduct}
+                          onViewProduct={handleViewProduct}
+                        />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {isLoading && (
                 <p role="status" className="text-sm text-[#B7C3D7]">
                   {labels.loading}

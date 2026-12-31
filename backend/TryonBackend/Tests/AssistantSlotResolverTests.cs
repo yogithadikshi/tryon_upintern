@@ -642,24 +642,6 @@ public sealed class AssistantSlotResolverTests
     }
 
     [Fact]
-    public void BuildCatalogTextPredicateMatchesActualProductTextAndSupportsExclusion()
-    {
-        var product = new Product
-        {
-            ProductName = "Silver Filigree Earrings",
-            Description = "Lightweight floral design"
-        };
-
-        var include = AssistantSlotResolver.BuildCatalogTextPredicate(
-            new AssistantCatalogTextCriterion("comfort", "Lightweight")).Compile();
-        var exclude = AssistantSlotResolver.BuildCatalogTextPredicate(
-            new AssistantCatalogTextCriterion("comfort", "Lightweight", Exclude: true)).Compile();
-
-        Assert.True(include(product));
-        Assert.False(exclude(product));
-    }
-
-    [Fact]
     public void Resolve_RejectsReversedBudgetRange()
     {
         var resolution = AssistantSlotResolver.Resolve(

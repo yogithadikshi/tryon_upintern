@@ -271,18 +271,6 @@ public static class AssistantSlotResolver
         IReadOnlyList<int> excludedProductIds) =>
         product => !excludedProductIds.Contains(product.ProductId);
 
-    public static Expression<Func<Product, bool>> BuildCatalogTextPredicate(
-        AssistantCatalogTextCriterion criterion) =>
-        criterion.Exclude
-            ? product =>
-                !product.ProductName.Contains(criterion.Value) &&
-                (product.Description == null ||
-                 !product.Description.Contains(criterion.Value))
-            : product =>
-                product.ProductName.Contains(criterion.Value) ||
-                (product.Description != null &&
-                 product.Description.Contains(criterion.Value));
-
     private static (decimal? Minimum, decimal? Maximum, bool IsValid) ResolveBudget(
         AssistantIntentExtraction extraction)
     {

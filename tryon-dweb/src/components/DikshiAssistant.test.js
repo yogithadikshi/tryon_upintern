@@ -155,4 +155,41 @@ describe('DikshiAssistant', () => {
     expect(await screen.findByText('Price on Request')).toBeInTheDocument();
     expect(screen.getByText('Showing 1 of 1 matching products.')).toBeInTheDocument();
   });
+
+  it('renders result counts and product actions in Tanglish for romanized Tamil input', async () => {
+    assistantApi.chat.mockResolvedValue({
+      reply: 'Ungalukku pidicha maadhiri simple designs idho.',
+      language: 'Tamil',
+      context: { language: 'Tamil' },
+      products: [
+        {
+          productId: 12,
+          productName: 'Simple Necklace',
+          price: null,
+          metalType: 'Gold',
+          gender: 'Female',
+          category: 'Necklace',
+        },
+      ],
+      totalMatches: 4,
+    });
+
+    render(
+      <DikshiAssistant
+        onTryProduct={jest.fn()}
+        onViewProduct={jest.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open DIKSHI assistant' }));
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Enakku simple ah irukura necklace venum' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByText('4 products-la 1 kaamikappadudhu.')).toBeInTheDocument();
+    expect(screen.getByText('Vilai ketu therinjikonga')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Indha jewellery try pannunga' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collection-la paarunga' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Message type pannunga...' })).toBeInTheDocument();
+  });
 });

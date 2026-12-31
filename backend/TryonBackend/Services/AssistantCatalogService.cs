@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TryonBackend.Data;
 using TryonBackend.DTOs;
+using TryonBackend.Models;
 
 namespace TryonBackend.Services;
 
@@ -42,6 +43,20 @@ public sealed record AssistantCatalogResult(
 public sealed class AssistantCatalogService(ApplicationDbContext db) : IAssistantCatalogService
 {
     private const int MaximumProducts = 20;
+    private const int MaximumCatalogueCandidates = 100;
+    private const int CandidatesPerPriceExtreme = MaximumCatalogueCandidates / 2;
+
+    internal sealed record CatalogueCandidate(
+        int ProductId,
+        string ProductName,
+        string ItemCode,
+        string MetalType,
+        decimal? Price,
+        string? Description,
+        int GenderCategoryId,
+        string Gender,
+        string Category,
+        IReadOnlyList<AssistantProductImageDto> Images);
 
     public async Task<AssistantCatalogMetadata> GetMetadataAsync(
         CancellationToken cancellationToken)
@@ -274,12 +289,6 @@ public sealed class AssistantCatalogService(ApplicationDbContext db) : IAssistan
                 : query.Where(_ => false);
         }
 
-        foreach (var criterion in context.CatalogTextCriteria)
-        {
-            query = query.Where(
-                AssistantSlotResolver.BuildCatalogTextPredicate(criterion));
-        }
-
         if (cheaperThanPrice.HasValue)
         {
             query = query.Where(AssistantSlotResolver.BuildCheaperThanPredicate(
@@ -309,32 +318,29 @@ public sealed class AssistantCatalogService(ApplicationDbContext db) : IAssistan
             context.BudgetMaximum));
 
         var totalMatches = await query.CountAsync(cancellationToken);
-        var rows = await query
-            .OrderBy(x => x.Price == null)
-            .ThenBy(x => x.Price)
-            .ThenBy(x => x.ProductId)
-            .Take(MaximumProducts)
-            .Select(x => new
-            {
-                x.ProductId,
-                x.ProductName,
-                x.ItemCode,
-                x.MetalType,
-                x.Price,
-                x.Description,
-                x.GenderCategoryId,
-                Gender = x.GenderCategory!.Gender!.GenderName,
-                Category = x.GenderCategory!.Category!.CategoryName,
-                Images = x.Images
-                    .OrderBy(image => image.DisplayOrder)
-                    .Select(image => new AssistantProductImageDto(
-                        image.ImageId,
-                        image.ImagePath,
-                        image.IsPrimary,
-                        image.DisplayOrder))
-                    .ToList()
-            })
-            .ToListAsync(cancellationToken);
+        List<CatalogueCandidate> rows;
+        if (totalMatches <= MaximumProducts)
+        {
+            rows = await BuildCandidateQuery(
+                    query,
+                    highestPriced: false,
+                    take: MaximumProducts)
+                .ToListAsync(cancellationToken);
+        }
+        else
+        {
+            var lowestPriced = await BuildCandidateQuery(
+                    query,
+                    highestPriced: false,
+                    take: CandidatesPerPriceExtreme)
+                .ToListAsync(cancellationToken);
+            var highestPriced = await BuildCandidateQuery(
+                    query,
+                    highestPriced: true,
+                    take: CandidatesPerPriceExtreme)
+                .ToListAsync(cancellationToken);
+            rows = InterleavePriceExtremes(lowestPriced, highestPriced);
+        }
 
         var products = rows.Select(x => new AssistantProductDto(
             x.ProductId,
@@ -356,6 +362,77 @@ public sealed class AssistantCatalogService(ApplicationDbContext db) : IAssistan
             false,
             null,
             true);
+    }
+
+    internal static IQueryable<CatalogueCandidate> BuildCandidateQuery(
+        IQueryable<Product> filteredProducts,
+        bool highestPriced,
+        int take)
+    {
+        var orderedProducts = highestPriced
+            ? filteredProducts
+                .OrderBy(product => product.Price == null)
+                .ThenByDescending(product => product.Price)
+                .ThenByDescending(product => product.ProductId)
+            : filteredProducts
+                .OrderBy(product => product.Price == null)
+                .ThenBy(product => product.Price)
+                .ThenBy(product => product.ProductId);
+
+        return orderedProducts
+            .Take(take)
+            .Select(product => new CatalogueCandidate(
+                product.ProductId,
+                product.ProductName,
+                product.ItemCode,
+                product.MetalType,
+                product.Price,
+                product.Description,
+                product.GenderCategoryId,
+                product.GenderCategory!.Gender!.GenderName,
+                product.GenderCategory!.Category!.CategoryName,
+                product.Images
+                    .OrderBy(image => image.DisplayOrder)
+                    .Select(image => new AssistantProductImageDto(
+                        image.ImageId,
+                        image.ImagePath,
+                        image.IsPrimary,
+                        image.DisplayOrder))
+                    .ToList()));
+    }
+
+    private static List<CatalogueCandidate> InterleavePriceExtremes(
+        IReadOnlyList<CatalogueCandidate> lowestPriced,
+        IReadOnlyList<CatalogueCandidate> highestPriced)
+    {
+        var candidates = new List<CatalogueCandidate>(
+            Math.Min(
+                MaximumCatalogueCandidates,
+                lowestPriced.Count + highestPriced.Count));
+        var seenProductIds = new HashSet<int>();
+        for (var index = 0;
+             index < Math.Max(lowestPriced.Count, highestPriced.Count);
+             index++)
+        {
+            if (index < lowestPriced.Count &&
+                seenProductIds.Add(lowestPriced[index].ProductId))
+            {
+                candidates.Add(lowestPriced[index]);
+            }
+
+            if (index < highestPriced.Count &&
+                seenProductIds.Add(highestPriced[index].ProductId))
+            {
+                candidates.Add(highestPriced[index]);
+            }
+
+            if (candidates.Count == MaximumCatalogueCandidates)
+            {
+                break;
+            }
+        }
+
+        return candidates;
     }
 
     private static AssistantCatalogResult CreateReferenceClarification(
